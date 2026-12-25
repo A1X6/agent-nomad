@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createDatabasePool, createServerFromEnv } from '../src/server.ts';
 import { b64, bytes, memoryLogger } from './support/fixtures.ts';
 
-const url = 'postgresql://user:hunter2@ep-example.eu-central-1.aws.neon.tech/neondb';
+const url = 'postgresql://user:hunter2@db.example.test:5432/agentnomad';
 
 describe('createServerFromEnv', () => {
   const secret = b64(bytes(32, 7));

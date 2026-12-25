@@ -1,7 +1,7 @@
 import * as z from 'zod';
 
-/** Render's default when PORT is not set. */
-const DEFAULT_PORT = 10_000;
+/** The port when PORT is not set. */
+const DEFAULT_PORT = 3000;
 
 const PortSchema = z.coerce.number().int().min(1).max(65_535);
 

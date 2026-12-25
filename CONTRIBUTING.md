@@ -57,9 +57,9 @@ AGENTNOMAD_API_URL=http://127.0.0.1:3000 node packages/cli/dist/src/bin.js regis
 ```
 
 To run the API itself against Postgres, put `DATABASE_URL` and `SERVER_SECRET`
-(`openssl rand -base64 32`) in `packages/server/.env` (never commit it), apply the
-migrations with `pnpm --filter @agentnomad/server db:migrate`, then start
-`packages/server/dist/src/main.js`.
+(`openssl rand -base64 32`) in `packages/server/.env` (never commit it), then start
+`packages/server/dist/src/main.js`; it applies the migrations itself. To also run the tests
+that need a real Postgres, set `AGENTNOMAD_TEST_DATABASE_URL` to a throwaway database.
 
 When testing by hand, use a temporary home folder (set `HOME` and, on Windows,
 `USERPROFILE` and `APPDATA`) so your real setup and keychain are never touched.
