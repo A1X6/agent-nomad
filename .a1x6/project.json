@@ -30,11 +30,7 @@
     },
     { "name": "Zod", "icon": "zod", "category": "Tools" },
     { "name": "GitHub Actions", "icon": "githubactions", "category": "Tools" },
-    {
-      "name": "Render",
-      "iconUrl": "https://cdn.simpleicons.org/render/white",
-      "category": "Tools"
-    },
+    { "name": "Docker", "icon": "docker", "category": "Tools" },
     { "name": "npm", "icon": "npm", "category": "Tools" }
   ],
   "images": {
