@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 # A newer push to the same branch cancels the older run, except on main and dev (BP-04): every
-# commit there keeps its run, so the release gate and Render's checksPass can find it.
+# commit there keeps its run, so the release gate can find it.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
