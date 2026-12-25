@@ -21,14 +21,14 @@ export interface AppDeps {
   readonly auth: AuthService;
   readonly bundles: BundleService;
   readonly limiter: RateLimiter;
-  /** How to read the visitor's IP on this host (T19). */
+  /** How to read the visitor's IP on this host. */
   readonly clientIp: ClientIp;
   readonly logger: Logger;
 }
 
 /**
  * The agentnomad API. Built from injected services, so tests run it against PGlite with a
- * fixed clock and hosts wire in Neon.
+ * fixed clock and production wires in Postgres.
  *
  * No CORS headers on purpose: the only client is the CLI, and without them browsers refuse
  * to let any website read these responses. Tokens travel in the Authorization header, never

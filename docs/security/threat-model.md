@@ -18,7 +18,7 @@
 | The password                                                                                                      | Typed on the PC, never stored, never sent                                                              | Nobody                  |
 | The data key (encrypts every bundle)                                                                              | OS keychain (or a user-only file) on each logged-in PC; on the server only wrapped by the password key | Only the user's PCs     |
 | The session token                                                                                                 | OS keychain on the PC; on the server only as a SHA-256 hash                                            | The PC it was issued to |
-| `SERVER_SECRET` (keys auth hashes, fake salts, rate-limit pseudonyms)                                             | Render's settings only                                                                                 | The server              |
+| `SERVER_SECRET` (keys auth hashes, fake salts, rate-limit pseudonyms)                                             | The server's settings only                                                                             | The server              |
 
 ## Who could attack
 

@@ -17,6 +17,6 @@
     "test": "vitest run --root ../.. --project @agentnomad/contracts"
   },
   "dependencies": {
-    "zod": "4.6.5"
+    "zod": "4.6.7"
   }
 }

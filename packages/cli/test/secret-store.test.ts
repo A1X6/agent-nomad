@@ -19,7 +19,7 @@ import {
 } from '../src/index.ts';
 
 const posix = process.platform !== 'win32';
-const SERVER = 'agentnomad-api.onrender.com';
+const SERVER = 'agent-nomad-api.a1x6.dev';
 
 let dir: string;
 useTempDir('agentnomad-secrets-', (temp) => (dir = temp));
@@ -157,7 +157,7 @@ describe('keychain store', () => {
     await createKeychainStore(SERVER, factory).setMany({ 'session-token': 'real' });
     await createKeychainStore('localhost:3000', factory).setMany({ 'session-token': 'test' });
     expect([...saved.keys()]).toEqual([
-      'agentnomad/session-token@agentnomad-api.onrender.com',
+      'agentnomad/session-token@agent-nomad-api.a1x6.dev',
       'agentnomad/session-token@localhost:3000',
     ]);
     expect(await createKeychainStore(SERVER, factory).get('session-token')).toBe('real');

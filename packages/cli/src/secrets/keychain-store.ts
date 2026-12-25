@@ -22,7 +22,7 @@ export type KeychainEntryFactory = (service: string, account: string) => Keychai
 export const osKeychain: KeychainEntryFactory = (service, account) =>
   new AsyncEntry(service, account, { linux: { store: 'secret-service' } });
 
-/** Account label, e.g. `session-token@agentnomad-api.onrender.com`: one set per server. */
+/** Account label, e.g. `session-token@agent-nomad-api.a1x6.dev`: one set per server. */
 export const keychainAccount = (name: SecretName, server: string) => `${name}@${server}`;
 
 /** SecretStore on the OS keychain (Credential Manager, macOS Keychain, Secret Service). */

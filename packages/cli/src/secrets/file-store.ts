@@ -20,7 +20,7 @@ const SecretsSchema = z.strictObject({
 
 const SecretsFileSchema = z.strictObject({
   version: z.literal(1),
-  /** One set of secrets per server, keyed by host (e.g. `agentnomad-api.onrender.com`). */
+  /** One set of secrets per server, keyed by host (e.g. `agent-nomad-api.a1x6.dev`). */
   servers: z.record(z.string().min(1), SecretsSchema),
 });
 

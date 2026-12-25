@@ -44,7 +44,7 @@ flowchart LR
     A2 --> A3["make paths portable<br/>({{HOME}})"]
     A3 --> A4["compress + encrypt<br/>(data key)"]
   end
-  subgraph Server["agentnomad API (Render + Neon)"]
+  subgraph Server["agentnomad API (own server + Postgres)"]
     S1[("bundles: ciphertext<br/>+ metadata only")]
   end
   subgraph PCB["PC B (e.g. Windows)"]
@@ -756,12 +756,12 @@ permissions.
 
 ## 8. The server
 
-A [Hono](https://hono.dev) app on Node, deployed on Render from `main`, with Neon Postgres
-through Drizzle.
+A [Hono](https://hono.dev) app on Node, running in a container on the owner's server behind
+Cloudflare, with its own Postgres through Drizzle.
 
 | Route                              | Needs              | Does                                                                              |
 | ---------------------------------- | ------------------ | --------------------------------------------------------------------------------- |
-| `GET /health`                      | –                  | Liveness (also wakes the free host).                                              |
+| `GET /health`                      | –                  | Liveness.                                                                         |
 | `POST /auth/prelogin`              | –                  | Salt and Argon2id settings; a stable fake for unknown names.                      |
 | `POST /auth/register`              | –                  | Creates the account and a session.                                                |
 | `POST /auth/login`                 | –                  | Checks the auth key; returns a session and the wrapped data key.                  |
@@ -776,7 +776,7 @@ through Drizzle.
 (`auth-service`, `bundle-service`: the rules, free of HTTP) → repositories and the blob
 store (Postgres). `createApi` (`api.ts`) wires them from a database and is the only wiring:
 production, the server tests and the e2e local server all use it. `server.ts` reads the
-environment settings, opens the Neon pool and calls it; it refuses to start if
+environment settings, opens the Postgres pool and calls it; it refuses to start if
 `DATABASE_URL` or `SERVER_SECRET` is missing or weak.
 
 **Tables:** `users`, `sessions` (token hashes only), `bundles` (metadata: agent, scope key,
@@ -795,7 +795,7 @@ Each account keeps at most 100 setups and 50 MB of encrypted bytes (checked befo
 anything and again inside the save's transaction, with the user row locked, both with one
 rule, `storageLimitPassed`); over it,
 `413 payload_too_large` says which limit. The visitor's IP is Cloudflare's
-`CF-Connecting-IP` (`True-Client-IP` when that is missing). About one save in 50 also deletes
+`CF-Connecting-IP`; the server is reachable only through Cloudflare's tunnel, so nobody else can set it. About one save in 50 also deletes
 files no setup points to that are over an hour old (at most 100, the oldest first; the save
 answers without waiting, as the sweep reads every user's files), and about one rate-limited request in 100 prunes old counters and every user's expired sessions; a failed sweep or prune is logged and never fails the request. Register writes the account and its first session in one transaction. Logs are one JSON line per request with
 a request id and the CLI version from `x-an-client` (`invalid` when it does not look like a
@@ -918,7 +918,7 @@ coverage, in place of `pnpm check`'s plain run: `pnpm test:coverage` (Vitest wit
 coverage of `packages/*/src`; a summary in the log, the full report as the `coverage`
 artifact; a failing test fails the build, there is no coverage threshold yet). `pnpm test`
 does not collect coverage. A newer push cancels a branch's older run, except on `main` and
-`dev`, where every commit keeps its run for the release gate and Render.
+`dev`, where every commit keeps its run for the release gate.
 Actions are pinned by commit.
 
 **The npm package.** `packages/cli/scripts/build-release.ts` bundles our own code (cli,
@@ -933,10 +933,15 @@ package, wait for the owner's approval, publish the tested tarball through npm t
 publishing with provenance (no npm token exists), then check `npx agentnomad` on every OS and make the GitHub release (marked Latest) from `.github/release-notes/vX.Y.Z.md`, which must exist before anything is published. The release starts only for a commit
 with a successful CI run (on any branch) that is also on `main`, and verifies on Node 22.13 and 24.
 
-Deployment: Render builds `main` from `render.yaml` after CI, installing and compiling only
-the server and `contracts` (`--filter @agentnomad/server...`, `tsc --build packages/server`); database migrations
-(`packages/server/drizzle`) are run by hand with the direct connection string, and the API
-only gets the pooled one.
+**Deployment.** The server's Dokploy builds the `Dockerfile` from `main`: the image holds only
+the compiled server, `contracts` and their production libraries, and runs as a user without
+rights. The API applies the migrations in `packages/server/drizzle` when it starts, before it
+answers, so a new container that cannot migrate never replaces the old one (a migration must
+therefore keep working with the previous release). It logs in to Postgres as the owner of its
+own database only, never as a superuser. Cloudflare lets through only the routes and methods in
+the table above, so **a new route must be added to the server's Cloudflare rules before its
+release**, or it answers `403`. With `OTEL_EXPORTER_OTLP_ENDPOINT` set, every log line is also
+sent to the server's log collector; the alert rules on them are in `alerts/`.
 
 ## 12. Design rules
 
@@ -1187,15 +1192,15 @@ of these:
 
 | File                                                                           | Responsible for                                                                                                                                                                                      |
 | ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `main.ts`                                                                      | Starts the Node web server, logs a crash as one line, and shuts down cleanly on Render's signals.                                                                                                    |
-| `server.ts`                                                                    | Production start: settings, Neon pool (its errors logged), keys, the prune and sweep chances, then `createApi`.                                                                                      |
+| `main.ts`                                                                      | Applies the migrations, starts the Node web server, logs a crash as one line, and shuts down cleanly when the container is stopped.                                                                  |
+| `server.ts`                                                                    | Production start: settings, Postgres pool (its errors logged), migrations, keys, the prune and sweep chances, then `createApi`.                                                                      |
 | `api.ts`                                                                       | `createApi`, the composition root: limiter, services and app from a database (all callers use it), and the housekeeping that runs now and then (expired counters and sessions, unused bundle files). |
 | `index.ts`                                                                     | Re-exports for tests and the e2e server.                                                                                                                                                             |
-| `port.ts`                                                                      | The port from `PORT` (10000, Render's default, when it is not set).                                                                                                                                  |
+| `port.ts`                                                                      | The port from `PORT` (3000 when it is not set).                                                                                                                                                      |
 | `encoding.ts`                                                                  | Base64url, UTF-8 and SHA-256 for tokens, cursors and uploads; base64 and hex come from contracts.                                                                                                    |
 | `db/env.ts`                                                                    | Reading and checking `DATABASE_URL` and `SERVER_SECRET`.                                                                                                                                             |
 | `db/schema.ts`                                                                 | The Drizzle tables and their constraints.                                                                                                                                                            |
-| `db/database.ts`                                                               | The driver-independent `Database` type (Neon in production, PGlite in tests) and `postgresErrorCode` for both drivers' errors.                                                                       |
+| `db/database.ts`                                                               | The driver-independent `Database` type (`pg` in production, PGlite in tests) and `postgresErrorCode` for both drivers' errors.                                                                       |
 | `db/repositories.ts`                                                           | Repository interfaces, their errors and the storage-limit rule.                                                                                                                                      |
 | `db/user-repository.ts`, `db/session-repository.ts`, `db/bundle-repository.ts` | Accounts, sessions (token hashes) and bundle metadata in Postgres, with the revision check and the storage limits (one save at a time per account).                                                  |
 | `db/bundle-cursor.ts`                                                          | Opaque list cursors, format-checked (a real date and time, a UUID); queries stay scoped to the user.                                                                                                 |
@@ -1214,9 +1219,10 @@ of these:
 | `http/small-body.ts`                                                           | Size limit for JSON requests.                                                                                                                                                                        |
 | `http/rate-limit.ts`                                                           | Per-IP and per-account limits on routes; an IPv6 address counts by its /64.                                                                                                                          |
 | `http/errors.ts`                                                               | The standard error body; 500 details only in logs.                                                                                                                                                   |
-| `hosting/client-ip.ts`                                                         | The visitor's IP on Render: Cloudflare's `CF-Connecting-IP`, else `True-Client-IP`; never `X-Forwarded-For`.                                                                                         |
+| `hosting/client-ip.ts`                                                         | The visitor's IP behind Cloudflare: `CF-Connecting-IP` only; never `X-Forwarded-For`.                                                                                                                |
 | `logging/logger.ts`                                                            | JSON log lines with only safe fields.                                                                                                                                                                |
 | `logging/crash.ts`                                                             | An uncaught error or unhandled rejection: one log line, then exit 1.                                                                                                                                 |
+| `logging/otlp.ts`                                                              | Also sends each log line to an OpenTelemetry collector when one is set; a failed send adds a `log_not_sent` line and never fails a request.                                                          |
 
 Also in the server package: `drizzle/` (SQL migrations) and `drizzle.config.ts`.
 
@@ -1242,7 +1248,8 @@ Also in the server package: `drizzle/` (SQL migrations) and `drizzle.config.ts`.
 | `packages/cli/scripts/build-release.ts` | Builds the `agentnomad` npm package (esbuild bundle + manifest).                                                                                                                                                                                                            |
 | `packages/cli/scripts/drift/`           | The weekly Claude Code drift check: `drift.ts` (comparison and report; `docsGlobalConfigKeys`, T109; it watches `plugins.runsCode` too, SEC-02, and keeps every changelog entry about plugins or mods, ARCH-01 of review 16), `check-claude-code.ts` (fetches the sources). |
 | `.github/workflows/drift-check.yml`     | Runs the drift check every Monday and files or updates the `drift` issue; also on a push that changes the check or a module it imports (report only, BP-01 of review 16).                                                                                                   |
-| `render.yaml`                           | The Render service (build, start, health check).                                                                                                                                                                                                                            |
+| `Dockerfile`, `.dockerignore`           | The server's image: what it builds, what it leaves out, and the user it runs as.                                                                                                                                                                                            |
+| `render.yaml`                           | The old Render service, kept until it is stopped.                                                                                                                                                                                                                           |
 | `knip.json`                             | The unused-code check (`pnpm knip`): workspace entry points (including the e2e fake `claude`, which runs as a child process through the launcher pc.ts writes).                                                                                                             |
 | `pnpm-workspace.yaml`                   | Workspace packages and dependency overrides.                                                                                                                                                                                                                                |
 | `tsconfig.base.json`, `tsconfig.json`   | Strict TypeScript settings and project references.                                                                                                                                                                                                                          |
