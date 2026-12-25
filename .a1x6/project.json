@@ -6,6 +6,7 @@
   "category": "CLI / Tools",
   "featured": false,
   "liveUrl": "https://www.npmjs.com/package/agentnomad",
+  "livePreview": false,
   "skills": [
     {
       "name": "TypeScript",
