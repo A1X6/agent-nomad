@@ -1,0 +1,15 @@
+.git
+.github
+**/node_modules
+**/dist
+**/coverage
+**/.env
+**/.env.*
+!**/.env.example
+**/*.log
+.a1x6
+brag-output
+docs
+packages/cli/release
+CLAUDE.local.md
+LAUNCH-STEPS.md

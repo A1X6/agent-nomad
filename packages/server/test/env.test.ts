@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { readDatabaseEnv, readServerEnv } from '../src/db/env.ts';
 import { b64, bytes } from './support/fixtures.ts';
 
-const DATABASE_URL = 'postgresql://user:secret@ep-example.eu-central-1.aws.neon.tech/neondb';
+const DATABASE_URL = 'postgresql://user:secret@db.example.test:5432/agentnomad';
 
 describe('readServerEnv', () => {
   it('accepts a 32-byte base64 SERVER_SECRET', () => {
@@ -27,7 +27,7 @@ describe('readServerEnv', () => {
 
 describe('readDatabaseEnv', () => {
   it.each([
-    'postgresql://user:secret@ep-example.eu-central-1.aws.neon.tech/neondb?sslmode=require',
+    'postgresql://user:secret@db.example.test:5432/agentnomad?sslmode=require',
     'postgres://user:secret@localhost:5432/agentnomad',
   ])('accepts %s', (url) => {
     expect(readDatabaseEnv({ DATABASE_URL: url }).DATABASE_URL).toBe(url);

@@ -12,7 +12,7 @@ import { createPostgresRateLimiter } from './rate-limit/postgres-rate-limiter.ts
 import { createPostgresBlobStore } from './storage/postgres-blob-store.ts';
 
 export interface ApiDeps {
-  /** Neon in production, PGlite in tests and the e2e local server. */
+  /** `pg` in production, PGlite in tests and the e2e local server. */
   readonly db: Database;
   readonly keys: ServerKeys;
   /** How to read the visitor's IP on this host (T19). */

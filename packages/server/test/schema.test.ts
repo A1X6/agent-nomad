@@ -12,7 +12,7 @@ import { bundleRow, bytes, newSession, newUser } from './support/fixtures.ts';
 let database: TestDatabase;
 let db: Database;
 
-/** A fresh, empty Postgres with every migration applied: what a new Neon branch gets. */
+/** A fresh, empty Postgres with every migration applied: what a new database gets. */
 useTestDatabase((made) => {
   database = made;
   db = database.db;

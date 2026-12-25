@@ -10,7 +10,7 @@ export interface CrashSource {
 
 /**
  * Turns an uncaught error or unhandled rejection into one clear log line and exit code 1
- * (BUG-02), instead of Node's multi-line stack on stderr. The host (Render) restarts the
+ * (BUG-02), instead of Node's multi-line stack on stderr. Docker restarts the
  * process; carrying on after an unknown error could leave it in a broken state.
  */
 export function exitOnCrash(

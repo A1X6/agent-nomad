@@ -1,5 +1,5 @@
-/** The hosted API (Render, T19). */
-const DEFAULT_API_URL = 'https://agentnomad-api.onrender.com';
+/** The hosted API. */
+const DEFAULT_API_URL = 'https://agent-nomad-api.a1x6.dev';
 
 /** Environment variable that points the CLI at another server, e.g. a local one. */
 const API_URL_ENV = 'AGENTNOMAD_API_URL';

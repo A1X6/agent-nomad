@@ -1,7 +1,7 @@
 import type { PgDatabase, PgQueryResultHKT } from 'drizzle-orm/pg-core';
 
 /**
- * Any Drizzle Postgres database: Neon (serverless driver) in production, PGlite in tests.
+ * Any Drizzle Postgres database: Postgres (node-postgres) in production, PGlite in tests.
  * Repositories depend on this, never on a specific driver.
  */
 export type Database = PgDatabase<PgQueryResultHKT>;

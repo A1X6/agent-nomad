@@ -4,7 +4,7 @@ import { resolveApiUrl } from '../src/index.ts';
 
 describe('resolveApiUrl', () => {
   it('uses the hosted API by default', () => {
-    expect(resolveApiUrl({}).href).toBe('https://agentnomad-api.onrender.com/');
+    expect(resolveApiUrl({}).href).toBe('https://agent-nomad-api.a1x6.dev/');
   });
 
   it('accepts https and local http', () => {
