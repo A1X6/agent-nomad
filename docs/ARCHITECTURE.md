@@ -941,7 +941,9 @@ therefore keep working with the previous release). It logs in to Postgres as the
 own database only, never as a superuser. Cloudflare lets through only the routes and methods in
 the table above, so **a new route must be added to the server's Cloudflare rules before its
 release**, or it answers `403`. With `OTEL_EXPORTER_OTLP_ENDPOINT` set, every log line is also
-sent to the server's log collector; the alert rules on them are in `alerts/`.
+sent to the server's log collector; the alert rules on them are in `alerts/`. One of those,
+`agent-nomad-app-memory`, reads the server's own memory check instead: it emails when the API or
+its database needs over 90% of its memory limit for 10 minutes, or was stopped for using too much.
 
 ## 12. Design rules
 

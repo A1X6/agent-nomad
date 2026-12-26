@@ -86,5 +86,49 @@
     "notify_on_recovery": false,
     "recovery_destinations": [],
     "keep_firing_for": 0
+  },
+  {
+    "name": "agent-nomad-app-memory",
+    "org_id": "default",
+    "stream_type": "logs",
+    "stream_name": "default",
+    "is_real_time": false,
+    "query_condition": {
+      "type": "sql",
+      "conditions": null,
+      "sql": "SELECT app, round(avg(memory_percent)) AS percent, max(memory_used_mb) AS used_mb, max(memory_limit_mb) AS limit_mb, sum(memory_kills) AS kills FROM \"default\" WHERE service_name = 'app-memory' AND event IN ('app.memory', 'app.memory_killed') AND (app LIKE 'agentnomad-%' OR app LIKE 'agent-nomad-%') GROUP BY app HAVING avg(memory_percent) > 90 OR sum(memory_kills) > 0",
+      "promql": null,
+      "promql_condition": null,
+      "aggregation": null,
+      "vrl_function": null,
+      "search_event_type": null,
+      "multi_time_range": []
+    },
+    "trigger_condition": {
+      "period": 10,
+      "operator": ">=",
+      "threshold": 1,
+      "frequency": 10,
+      "cron": "",
+      "frequency_type": "minutes",
+      "silence": 360,
+      "timezone": "UTC",
+      "tolerance_in_secs": null,
+      "align_time": true
+    },
+    "destinations": ["agent-nomad-email-alerts"],
+    "context_attributes": {},
+    "row_template": "<tr><td style=\"padding:8px;border-top:1px solid #e5e7eb;\"><b>{app}</b> needs <b>{percent}%</b> of its memory limit ({used_mb} of {limit_mb} MB). Stopped for using too much in the last 10 minutes: <b>{kills}</b> times</td></tr>",
+    "row_template_type": "String",
+    "description": "The Agent Nomad API or its database needed over 90% of its memory limit for 10 minutes, or was stopped for using too much. File cache is not counted. In Dokploy, look at the app's Monitoring and logs for what grew. To give it more: Advanced, Resources, Memory Limit, Save, then Reload on General (a database: Deploy).",
+    "enabled": true,
+    "tz_offset": 0,
+    "creates_incident": false,
+    "workflows": [],
+    "tags": ["agent-nomad"],
+    "pending_period_sec": 0,
+    "notify_on_recovery": false,
+    "recovery_destinations": [],
+    "keep_firing_for": 0
   }
 ]
