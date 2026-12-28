@@ -13,6 +13,7 @@ import { foldedName, underFolder } from '../shared/bundle-paths.ts';
 import { jsonFile } from '../shared/file-gathering.ts';
 import { ACCOUNT_PLUGINS_PART } from './account-plugins.ts';
 import { ACCOUNT_SKILLS_PART } from './account-skills.ts';
+import { byProjectAndDate, chatItem, CHATS_GROUP, isChatPath } from './chats.ts';
 import { CLAUDE_CODE_PATHS as DATA } from './claude-code-paths.data.ts';
 import { isImportDocument } from './claude-md-imports.ts';
 import {
@@ -54,6 +55,8 @@ const GROUPS = {
   look: { id: 'look', label: 'Look & style' },
   tools: { id: 'tools', label: 'Tools (MCP servers)' },
   private: { id: 'private', label: 'Private (memory, keys, plugin data)', optIn: true },
+  // Apart from the private things, so ticking that group's name never ticks every chat.
+  chats: { id: CHATS_GROUP, label: 'Chats (private; pick the ones you want)', optIn: true },
 } as const satisfies Record<string, ItemGroup>;
 
 type GroupId = keyof typeof GROUPS;
@@ -473,7 +476,10 @@ export const CLAUDE_CODE_ITEMS: SetupItems = {
   split(all) {
     // A copy saved before 2.1.358 was reviewed may hold skills claude.ai's sync removed: pull
     // refuses them, so they are no thing to choose, and the next push of single things drops them.
-    const files = all.filter((file) => !underFolder(file.path, REMOVED_SKILLS));
+    const files = all.filter(
+      (file) => !underFolder(file.path, REMOVED_SKILLS) && !isChatPath(file.path),
+    );
+    const chats = all.filter((file) => isChatPath(file.path)).map(chatItem);
     const to = new ItemBuilder();
     const context = pluginContext(files);
     const plugins = new Map(
@@ -489,6 +495,9 @@ export const CLAUDE_CODE_ITEMS: SetupItems = {
       if (!covered.has(file.path)) to.add(`files/${file.path}`, 'basics', file.path, file);
     }
     const label = ({ label: name }: SetupItem) => name.toLowerCase();
-    return to.items().sort((a, b) => (label(a) < label(b) ? -1 : label(a) > label(b) ? 1 : 0));
+    return [
+      ...to.items().sort((a, b) => (label(a) < label(b) ? -1 : label(a) > label(b) ? 1 : 0)),
+      ...chats.sort(byProjectAndDate),
+    ];
   },
 };

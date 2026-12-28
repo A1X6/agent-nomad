@@ -221,6 +221,10 @@ Found in the code review of 2026-10-11 (`docs/reviews/review-2026-10-11`):
   nothing reads their contents for keys: the `${VAR}` check (T30) covers settings and MCP files
   only. Everything is encrypted end to end, so a key in them reaches only the user's own PCs;
   the README says to keep keys in environment variables.
+- **Picked chats are not searched for keys.** A chat holds what Claude read, which can be a key or a
+  `.env` file. It is saved only when the user ticks or names it, never with `--yes`, always named in
+  the summary, and encrypted end to end; on the other PC it is readable by that user only. A resumed
+  chat goes on in the permission mode Claude Code kept in it, as on the first PC.
 - **A re-cloned local marketplace** (T98) brings the remote's history as of the saved commit; the
   files pull writes over it are the saved ones, reviewed as above, but `git log` and other
   branches come from the remote.

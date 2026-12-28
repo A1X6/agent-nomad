@@ -23,6 +23,7 @@ import {
 } from './account-skills.ts';
 import { createClaudeCodeAfterRestore } from './after-restore.ts';
 import { sharedMemoryNote } from './auto-memory.ts';
+import { chatsNote, CHATS_GROUP, collectChats, planChats, type ChatsInput } from './chats.ts';
 import { CLAUDE_CODE_CONTENTS } from './claude-code-contents.data.ts';
 import { claudeJsonProjectNote, isClaudeJsonPath } from './claude-json-merge.ts';
 import { claudeConfigDir, createClaudeCodeDetector } from './detector.ts';
@@ -157,6 +158,8 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
     };
   }
 
+  const chatsInput: ChatsInput = { baseDir, platform: options.platform, env: options.env };
+
   /** A copy of the user's own claude.ai skills (T42), saved unless the user says no (T114). */
   const accountSkills: OptionalPart = {
     id: ACCOUNT_SKILLS_PART,
@@ -277,7 +280,13 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
     restorer,
     envReferences: CLAUDE_ENV_REFERENCES,
     optionalParts: [accountSkills, accountPlugins, pluginData],
-    items: CLAUDE_CODE_ITEMS,
+    items: {
+      ...CLAUDE_CODE_ITEMS,
+      pickedOnly: {
+        group: CHATS_GROUP,
+        collect: (target, wanted) => collectChats(target, chatsInput, wanted),
+      },
+    },
     contents: CLAUDE_CODE_CONTENTS,
     inspector: {
       unknownEntries: (target) =>
@@ -391,6 +400,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
       const data = global
         ? await planPluginData(context, { baseDir, platform: options.platform, restorer }, chosen)
         : null;
+      const chats = await planChats(context, { ...chatsInput, restorer }, chosen);
       // What the setup's restore wrote, for naming the saved claude.ai skills it added.
       let written: readonly string[] = [];
       return {
@@ -410,7 +420,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
             leaveClaudeJson,
           });
           written = setup.written;
-          const reports = [...folders, setup];
+          const reports = [...folders, setup, await chats()];
           return {
             written: reports.flatMap((report) => report.written),
             skipped: reports.flatMap((report) => report.skipped),
@@ -422,6 +432,8 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
         async afterRestore(afterContext) {
           await afterRestore(afterContext);
           reportAccountSkills(withSaved.skills, written, afterContext.reporter);
+          const opening = chatsNote(context.files, context.target);
+          if (opening !== null) afterContext.reporter.info(opening);
           await data?.(afterContext);
         },
         declined: plugins.leftOut.length > 0 || local.declined || dirs.declined,

@@ -50,7 +50,7 @@ Every command, with `agentnomad --help`:
 
 Rebuilding an agent setup by hand on every new machine is slow, and copying folders breaks:
 paths differ between PCs and operating systems, secrets leak, and machine state (logins,
-history, caches) comes along. agentnomad copies exactly the setup, rewrites paths for the
+caches) comes along. agentnomad copies exactly the setup, rewrites paths for the
 new PC, and shows you anything that would run programs before writing it.
 
 ## Features
@@ -74,6 +74,9 @@ new PC, and shows you anything that would run programs before writing it.
   with commands that run by themselves. Commands written in a skill as instructions are never
   flagged.
 - **Plugins reinstalled, not copied,** with Claude Code's own `claude plugin` commands.
+- **Past chats, when you pick them.** Take single Claude Code chats to another PC and go on with
+  `claude --resume`, also when the project is in another folder there. Never saved unless you
+  pick them.
 - **Opt-in memory and secrets.** Include Claude's memory, and save environment variable
   values (such as API keys for MCP servers) inside the encrypted setup.
 - **Your claude.ai skills too.** A copy of the skills you made on claude.ai is saved and
@@ -136,7 +139,7 @@ agentnomad pull       # restores the global setup, or a project into the current
 
 ### Choose single things
 
-Push and pull ask "Everything" or "Let me choose". The list has six groups; tick a group's name
+Push and pull ask "Everything" or "Let me choose". The list has seven groups; tick a group's name
 to take all of it, or single things in it:
 
 | Group (`name`)                 | Things in it                                                                                                                  |
@@ -147,6 +150,7 @@ to take all of it, or single things in it:
 | **Look & style** (`look`)      | The theme and other look settings, each custom theme and output style                                                         |
 | **Tools** (`tools`)            | Each MCP server                                                                                                               |
 | **Private** (`private`)        | Memory, saved environment values, plugin data; never ticked for you the first time                                            |
+| **Chats** (`chats`)            | Each past chat, and the prompts you typed; never ticked for you, and never part of "Everything"                               |
 
 - **Add or update one thing:** tick it on push. Ticks show what the saved copy will hold.
 - **Remove one thing:** untick it. Push asks whether to keep its saved copy or remove it; files
@@ -161,6 +165,24 @@ agentnomad push --global --only skills/review      # add or update one skill
 agentnomad push --global --remove mcp/github       # take one MCP server out of the saved copy
 agentnomad pull --global --only look,skills/review # restore one group and one skill
 ```
+
+### Take a chat to another PC
+
+Run `agentnomad push` in the project's folder, choose "This project", then "Let me choose", and
+tick the chats. On the other PC run `agentnomad pull` in that project's folder, wherever it is
+there, and open the chat with `claude --resume`. The global setup lists the chats of every
+project instead; pull puts those under the folder path they had, and `claude --resume <id>` opens
+one from any folder.
+
+- **They are only saved when you pick them.** A chat can hold anything Claude read, keys too. It
+  is encrypted like the rest, and `--yes` never takes one. A push of everything leaves the saved
+  chats as they are; to update one, tick it again.
+- **Size:** a saved setup holds 5 MB after compression. The list shows each chat's size, and push
+  asks again when the ticked ones do not fit. A chat too large by itself is named and left out.
+- **Nothing is lost on pull:** a chat that went on after you saved it stays as it is. When it went
+  on in its own way on both PCs, pull asks; the prompts you typed are put together.
+- **Left out:** the files of subagents and large tool results; the chat opens without them.
+- Claude Code deletes chats not used for 30 days (its `cleanupPeriodDays` setting), pulled ones too.
 
 ## Commands
 
@@ -187,7 +209,7 @@ Run `agentnomad <command> --help` for every option.
 | `--agent <ids>`                               | push, pull, status, delete                          | Which agents to work on, comma-separated (e.g. `claude-code`); asked when not given.                                                                                                                                                                                                                                                                                                                                                                 |
 | `--global`                                    | push, pull, status, delete                          | The global setup: the agent's own folder in your home (`~/.claude`).                                                                                                                                                                                                                                                                                                                                                                                 |
 | `--project <name>`                            | push, pull, status, delete                          | A project setup, by the name it was saved under (push: this folder's project; pull: written into this folder).                                                                                                                                                                                                                                                                                                                                       |
-| `--only <names>`                              | push, pull                                          | Only these things: groups or names, comma-separated (e.g. `skills/review,mcp/github`). Push: the rest of the saved copy stays as it is. Pull: the rest of this PC stays as it is. Not together with `--memory`, `--env-values` or the optional parts' flags: name those things instead (e.g. `private`).                                                                                                                                             |
+| `--only <names>`                              | push, pull                                          | Only these things: groups or names, comma-separated (e.g. `skills/review,mcp/github`). Push: the rest of the saved copy stays as it is. Pull: the rest of this PC stays as it is. Not together with `--memory`, `--env-values` or the optional parts' flags: name those things instead (e.g. `private`). `chats` names every chat, `chats/<id>` one.                                                                                                 |
 | `--remove <names>`                            | push                                                | Take these things out of the saved copy and leave the rest of it as it is. Files on your PCs are not touched.                                                                                                                                                                                                                                                                                                                                        |
 | `--items`                                     | list                                                | Also show every thing in each saved setup, with the names `--only` and `--remove` take.                                                                                                                                                                                                                                                                                                                                                              |
 | `--memory` / `--no-memory`                    | push                                                | Save Claude's memory, what it learned about you and your projects (the global setup takes every project's, a project only its own).                                                                                                                                                                                                                                                                                                                  |
@@ -229,11 +251,11 @@ made by `--yes`. The other setups are still done first, and one message lists wh
 
 |                          | Synced                                                                                                                                                                                                                                                                                                                                                  | Never synced                                                                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| **Global** (`~/.claude`) | `settings.json`, `CLAUDE.md`, `keybindings.json`, `loop.md` (your `/loop` prompt), `rules/`, `skills/`, `commands/`, `agents/`, `workflows/`, `output-styles/`, `themes/`, `hooks/`, scripts your hooks and status line run                                                                                                                             | Credentials, history, transcripts, sessions, caches, backups, `settings.local.json`, `skills/synced/` (claude.ai syncs those itself)    |
-| **`~/.claude.json`**     | Your MCP servers and documented preferences in `~/.claude.json` (the settings reference's 12 "Global config" keys), merged in; for a project, its local MCP servers (`claude mcp add`'s default) and `.mcp.json` approvals, merged into that folder's entry                                                                                             | Your login, project trust, history and allowed tools, usage and onboarding state                                                        |
+| **Global** (`~/.claude`) | `settings.json`, `CLAUDE.md`, `keybindings.json`, `loop.md` (your `/loop` prompt), `rules/`, `skills/`, `commands/`, `agents/`, `workflows/`, `output-styles/`, `themes/`, `hooks/`, scripts your hooks and status line run                                                                                                                             | Credentials, sessions, caches, backups, `settings.local.json`, `skills/synced/` (claude.ai syncs those itself)                          |
+| **`~/.claude.json`**     | Your MCP servers and documented preferences in `~/.claude.json` (the settings reference's 13 "Global config" keys), merged in; for a project, its local MCP servers (`claude mcp add`'s default) and `.mcp.json` approvals, merged into that folder's entry                                                                                             | Your login, project trust, history and allowed tools, usage and onboarding state                                                        |
 | **Plugins**              | Which plugins and marketplaces you use, and their versions (reinstalled on the other PC; Claude Code installs the latest version, and pull names each plugin whose version changed); a marketplace added from a local folder, with its files; plugin folders `CLAUDE_CODE_PLUGIN_DIRS` loads, with their files; their data on request (`--plugin-data`) | Plugin caches; a local marketplace's `.git` and the files git ignores; `--plugin-dir` and SDK plugins                                   |
 | **Project**              | `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.worktreeinclude`, `.claude/` settings, `loop.md` and folders, scripts the project's hooks run                                                                                                                                                                                               | Your code, `.env`, `.git`, `.claude/agent-memory-local/`, `.claude/worktrees/`                                                          |
-| **Opt-in**               | Memory (subagent and auto memory; the global setup takes every project's), environment variable values (`--env-values`)                                                                                                                                                                                                                                 |                                                                                                                                         |
+| **Opt-in**               | Memory (subagent and auto memory; the global setup takes every project's), environment variable values (`--env-values`); past chats and the prompts you typed, each one you pick                                                                                                                                                                        |                                                                                                                                         |
 | **claude.ai**            | A copy of your own claude.ai skills and of the plugins you uploaded to claude.ai, added on a PC without that claude.ai account, unless you say no (`--no-account-skills`, `--no-account-plugins`)                                                                                                                                                       | Anthropic's skills and claude.ai's directory, your organization's (when it can be told apart), and plugins claude.ai installs by itself |
 
 Settings your organization manages on a PC are never synced; agentnomad tells you when they

@@ -72,20 +72,29 @@ export function planThings(input: {
     leftOut: listed
       .filter(
         ({ item, state }) =>
-          keep.has(item.id) && (state === 'only-saved' || leftOutBefore.has(item.id)),
+          // Things only picked by themselves are always kept, so there is nothing to note.
+          item.pickedOnly !== true &&
+          keep.has(item.id) &&
+          (state === 'only-saved' || leftOutBefore.has(item.id)),
       )
       .map(({ item }) => item.id),
   };
 }
 
-/** A push of everything that still keeps the saved copy of what this PC left out of its pull. */
+/**
+ * A push of everything that still keeps the saved copy of what this PC left out of its pull, and
+ * of things that are only ever picked by themselves (chats).
+ */
 export function everythingBut(
   listed: readonly ListedItem[],
   leftOut: ReadonlySet<string>,
 ): PushSelection {
   const ids = (matches: (entry: ListedItem) => boolean) =>
     new Set(listed.filter(matches).map(({ item }) => item.id));
-  const keep = ids(({ item, state }) => state !== 'only-here' && leftOut.has(item.id));
+  const keep = ids(
+    ({ item, state }) =>
+      state !== 'only-here' && (item.pickedOnly === true || leftOut.has(item.id)),
+  );
   return {
     keep,
     take: ids(({ item, state }) => state !== 'only-saved' && !keep.has(item.id)),

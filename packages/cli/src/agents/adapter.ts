@@ -110,9 +110,32 @@ export interface SetupItem {
   readonly label: string;
   /** The optional part (`OptionalPart.id`) it belongs to, e.g. `account-skills`. */
   readonly part?: string;
+  /** Saved only when picked by itself (a chat): see {@link PickedOnly}. */
+  readonly pickedOnly?: boolean;
+  /** What two copies are compared by, when their files may differ and still say the same. */
+  readonly fingerprint?: string;
   /** It may only run on the OS it was saved from (hooks), so a copy keeps that OS's name. */
   readonly osSpecific?: boolean;
   readonly files: readonly CollectedFile[];
+}
+
+/** Which of the {@link PickedOnly} things to read, and who hears of one left out. */
+export interface PickedOnlyOptions {
+  /** Whether the thing with this id may be saved now; the others are not read. */
+  readonly wanted: (id: string) => boolean;
+  /** Told what is left out (e.g. `chat "Fix the build"`), with why. */
+  readonly onSkipped?: (what: string, reason: string) => void;
+}
+
+/**
+ * Things too large or too personal to be part of "everything", e.g. past chats: read only when
+ * the user picks single things, saved only when ticked or named, and kept as they are saved by a
+ * push of everything. `split` marks each one `pickedOnly`.
+ */
+interface PickedOnly {
+  /** The `ItemGroup.id` they are listed under. */
+  readonly group: string;
+  collect(target: ScopeTarget, options: PickedOnlyOptions): Promise<readonly CollectedFile[]>;
 }
 
 /** How an agent's setup splits into things. Every file is in at least one of them. */
@@ -120,6 +143,7 @@ export interface SetupItems {
   /** In the order they are listed. */
   readonly groups: readonly ItemGroup[];
   split(files: readonly CollectedFile[]): readonly SetupItem[];
+  readonly pickedOnly?: PickedOnly;
 }
 
 /** The user's answer when a pulled file already exists here. */
@@ -323,6 +347,8 @@ export interface AgentContents {
   readonly globalNever: readonly string[];
   /** Never saved from outside its folder either (other README rows). */
   readonly globalNeverAlso: readonly string[];
+  /** What push saves only when the user picks it by itself ({@link PickedOnly}), for `push --help`. */
+  readonly picked?: { readonly flag: string; readonly help: string };
   /** Never saved from a project. */
   readonly projectNever: readonly string[];
 }
