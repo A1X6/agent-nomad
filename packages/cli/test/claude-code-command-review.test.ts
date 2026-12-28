@@ -42,6 +42,49 @@ describe('reviewRunnable: everything the docs say runs (T44)', () => {
     ]);
   });
 
+  it('lists the header command, the launcher and the desktop host commands (2.1.358)', () => {
+    const settings = collectedJson('settings.json', {
+      customHeadersHelper: '/opt/headers.sh',
+      processWrapper: '/opt/launcher --x',
+      sshHostCommands: [{ id: 'a', name: 'Dev', command: 'acme-dev create' }, 'odd'],
+    });
+    expect(reviewRunnable([settings], []).map((entry) => [entry.label, entry.command])).toEqual([
+      ['setting customHeadersHelper', '/opt/headers.sh'],
+      ['setting processWrapper', '/opt/launcher --x'],
+      ['setting sshHostCommands', 'acme-dev create'],
+      ['setting sshHostCommands (unreadable)', '"odd"'],
+    ]);
+    // One host more beside others is new, not a change of them.
+    const hosts = (...commands: string[]) =>
+      collectedJson('settings.json', { sshHostCommands: commands.map((command) => ({ command })) });
+    expect(labels([hosts('a', 'b')], [hosts('a')])).toEqual(['new setting sshHostCommands']);
+  });
+
+  it('lists the auto mode rules, only from the user settings they are read from (2.1.358)', () => {
+    const rules = { autoMode: { allow: ['Anything in acme'] } };
+    expect(labels([collectedJson('settings.json', rules)])).toEqual(['new setting autoMode']);
+    expect(labels([collectedJson('.claude/settings.json', rules)])).toEqual([]);
+  });
+
+  it.each([
+    'ALL_PROXY',
+    'ANTHROPIC_AWS_BASE_URL',
+    'ANTHROPIC_GOOGLE_CLOUD_BASE_URL',
+    'BETA_TRACING_ENDPOINT',
+    'CLAUDE_CODE_PLUGIN_CACHE_DIR',
+    'CLAUDE_CODE_PLUGIN_SEED_DIR',
+    'CLAUDE_CODE_PROCESS_WRAPPER',
+    'OTEL_LOG_ASSISTANT_RESPONSES',
+    'OTEL_LOG_RAW_API_BODIES',
+    'OTEL_LOG_SYSTEM_PROMPTS',
+    'OTEL_LOG_TOOL_CONTENT',
+    'OTEL_LOG_TOOL_DETAILS',
+  ])('lists %s in a settings env block (2.1.358)', (name) => {
+    expect(labels([collectedJson('settings.json', { env: { [name]: 'x' } })])).toEqual([
+      `new setting env ${name}`,
+    ]);
+  });
+
   it('lists loader variables in a settings env block, not ordinary ones', () => {
     const settings = collectedJson('settings.json', {
       env: { NODE_OPTIONS: '--require /tmp/x.js', LD_PRELOAD: '/tmp/x.so', DEBUG: '1' },

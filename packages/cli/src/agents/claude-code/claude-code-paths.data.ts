@@ -17,7 +17,7 @@ const RAW = {
    * The newest Claude Code these lists were checked against (T41). The weekly drift check
    * reports changelog entries of newer versions; bump this after reviewing them.
    */
-  reviewedVersion: '2.1.296',
+  reviewedVersion: '2.1.358',
 
   global: {
     /**
@@ -73,6 +73,9 @@ const RAW = {
       'settings.local.json',
       'remote-settings.json',
       'skills/synced',
+      // claude.ai skills its sync removed, kept there for a while (the .claude directory docs,
+      // 2.1.358): never the user's own, and a push would bring them back on another PC.
+      'skills/.trash',
       // Named by the .claude directory docs (T41): session files, pasted images,
       // /feedback drafts, and the organization's limits cached from claude.ai.
       'tasks',
@@ -129,6 +132,13 @@ const RAW = {
       'agent-memory-project',
       'local-settings',
       'project-settings',
+      // Checked on 2.1.358: `claude remote-control` session logs, the workers the background
+      // service starts "without asking anyone", its warm spare sessions, and the pets of the
+      // built-in buddy plugin, which belong to one claude.ai account.
+      'child-logs',
+      'daemon.json',
+      'spares',
+      'cc-plugin-buddy',
     ],
     /**
      * Other things Claude Code keeps in the base folder that are known and deliberately
@@ -171,8 +181,11 @@ const RAW = {
   project: {
     /** Files in the project root; `CLAUDE.local.md` is personal and usually gitignored. */
     rootFiles: ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', '.worktreeinclude'],
-    /** Single files in `<project>/.claude/`; `loop.md` wins over the global one (T113). */
-    claudeFiles: ['settings.json', 'settings.local.json', 'CLAUDE.md', 'loop.md'],
+    /**
+     * Single files in `<project>/.claude/`; `loop.md` wins over the global one (T113), and
+     * `AGENTS.md` is read there as in the project root (memory docs, 2.1.358).
+     */
+    claudeFiles: ['settings.json', 'settings.local.json', 'CLAUDE.md', 'AGENTS.md', 'loop.md'],
     /** Folders in `<project>/.claude/`, taken whole; `hooks/` as in the base folder (T112). */
     claudeFolders: ['rules', 'skills', 'commands', 'agents', 'workflows', 'output-styles', 'hooks'],
     /** Opt-in: subagent memory with `memory: project`. */
@@ -195,11 +208,13 @@ const RAW = {
      * the 2.1.296 program): `files` and `folders` at the plugin root, and the
      * `.claude-plugin/plugin.json` keys that declare the same inline or name another file.
      * Monitors are "unsandboxed, same trust tier as hooks"; a plugin in `skills/` is enabled
-     * and its MCP servers start. Pull asks before writing a plugin with any of them.
+     * and its MCP servers start. `bin/` starts nothing by itself, but Claude Code puts it on the
+     * `PATH` of Claude's Bash commands, so a `bin/git` there runs in place of the real one
+     * (plugin security docs, 2.1.358). Pull asks before writing a plugin with any of them.
      */
     runsCode: {
       files: ['hooks/hooks.json', '.mcp.json', '.lsp.json'],
-      folders: ['monitors'],
+      folders: ['monitors', 'bin'],
       manifestKeys: ['hooks', 'mcpServers', 'lspServers', 'monitors'],
     },
     /**
@@ -247,14 +262,14 @@ const RAW = {
 
   /**
    * Top-level names that are the user's own copies and never worth reporting, e.g. a
-   * hand-made `settings.json.bak` (agentnomad's own backups are recognised separately).
+   * hand-made `settings.json.bak` or a dated `settings.json.bak-2026-12-18T11-28` (agentnomad's own backups are recognised separately).
    */
-  ignoredCopyPatterns: ['\\.bak$', '\\.orig$', '\\.old$', '~$', '\\.swp$'],
+  ignoredCopyPatterns: ['\\.bak([-.][\\w.-]+)?$', '\\.orig$', '\\.old$', '~$', '\\.swp$'],
 
   /**
    * `~/.claude.json` keys that are preferences: every key with the scope "Global config" in
    * Claude Code's settings reference (https://code.claude.com/docs/en/settings-reference,
-   * 2.1.296; the drift check compares them, T109). Everything else there is account, machine
+   * 2.1.358; the drift check compares them, T109). Everything else there is account, machine
    * or project state. `permissionExplainerEnabled` and `teammateDefaultModel` are listed
    * there as removed (2.1.257, 2.1.234) and still taken, so an older Claude Code keeps them.
    */
@@ -270,6 +285,7 @@ const RAW = {
     'leftArrowOpensAgents',
     'permissionExplainerEnabled',
     'prStatusFooterEnabled',
+    'showNotificationPreviews',
     'teammateDefaultModel',
   ],
 

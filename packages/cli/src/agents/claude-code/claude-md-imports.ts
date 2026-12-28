@@ -62,7 +62,7 @@ export const GLOBAL_MEMORY_FILES: MemoryFileNames = { files: ['CLAUDE.md'], rule
 
 /** The memory files of a project setup. */
 export const PROJECT_MEMORY_FILES: MemoryFileNames = {
-  files: ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.claude/CLAUDE.md'],
+  files: ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.claude/CLAUDE.md', '.claude/AGENTS.md'],
   rules: '.claude/rules/',
 };
 

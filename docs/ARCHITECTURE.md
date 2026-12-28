@@ -391,9 +391,9 @@ file is a one-line change there:
 | Scope               | Saved                                                                                                                                                                                                                                                | Never saved                                                                                                                                                                                                      |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Global `~/.claude/` | `settings.json`, `CLAUDE.md`, `keybindings.json`, `loop.md`, `rules/`, `skills/` (plugins and mods there too, T97), `commands/`, `agents/`, `workflows/`, `output-styles/`, `themes/`, `hooks/` (whole, T112), scripts hooks and the status line run | `.credentials.json`, history, transcripts, sessions, caches, backups, plugin caches, `settings.local.json`, `skills/synced/` (synced by claude.ai), `.claude-plugin/types/` in a plugin in `skills/` (generated) |
-| `~/.claude.json`    | Only `mcpServers` and the 12 "Global config" keys of the settings reference; for a project, `mcpServers`, `enabledMcpjsonServers` and `disabledMcpjsonServers` of its entry (T109)                                                                   | Login, projects, usage and onboarding state                                                                                                                                                                      |
+| `~/.claude.json`    | Only `mcpServers` and the 13 "Global config" keys of the settings reference; for a project, `mcpServers`, `enabledMcpjsonServers` and `disabledMcpjsonServers` of its entry (T109)                                                                   | Login, projects, usage and onboarding state                                                                                                                                                                      |
 | Project root        | `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.worktreeinclude`, scripts the project's hooks run                                                                                                                                        | Everything else, including app code, `.env` and `.git`                                                                                                                                                           |
-| Project `.claude/`  | `settings.json`, `settings.local.json`, `CLAUDE.md`, `loop.md`, and the global folders except `themes/`                                                                                                                                              | `agent-memory-local/`, `worktrees/`                                                                                                                                                                              |
+| Project `.claude/`  | `settings.json`, `settings.local.json`, `CLAUDE.md`, `AGENTS.md`, `loop.md`, and the global folders except `themes/`                                                                                                                                 | `agent-memory-local/`, `worktrees/`                                                                                                                                                                              |
 | Opt-in              | Subagent memory, auto memory (a global push takes every project's, T110)                                                                                                                                                                             |                                                                                                                                                                                                                  |
 
 The scripts hooks and the status line run are found in the words each program gets
@@ -409,7 +409,7 @@ escaped.
 
 **Imports** (`claude-md-imports.ts`, T111): the `@path` lines of the synced memory files
 (global `CLAUDE.md` and `rules/**/*.md`; project `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`,
-`.claude/CLAUDE.md` and `.claude/rules/**/*.md`) are read as the 2.1.296 program reads them
+`.claude/CLAUDE.md`, `.claude/AGENTS.md` and `.claude/rules/**/*.md`) are read as the 2.1.296 program reads them
 (function `UZn`, loader `YU`): the pattern `(?:^|\s)@((?:[^\s\\]|\\ )+)` over the text
 outside code spans, fenced code blocks (its Markdown lexer's `code` and `codespan` tokens) and
 HTML comments, after the frontmatter; the path cut at `#`, `\ ` read as a space, and taken only
@@ -482,17 +482,20 @@ project's note then replaces the one it wrote without another question.
 runs, when new or changed compared with this PC, is listed before anything is written: hooks
 (commands, and `http` hooks that send data to an address), the status line, settings that
 run a command (`apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`,
-`otelHeadersHelper`, `fileSuggestion`, `subagentStatusLine`), loader variables in a settings
+`otelHeadersHelper`, `fileSuggestion`, `customHeadersHelper`, `processWrapper`,
+`subagentStatusLine`, and each command of the desktop app's `sshHostCommands`), loader variables in a settings
 `env` block (`NODE_OPTIONS`, `LD_PRELOAD`, every `GIT_*`, …) and `env` names that redirect Claude
 Code (`ANTHROPIC_BASE_URL` and the other endpoints, proxies, `NODE_EXTRA_CA_CERTS`, its shell
-variables, OpenTelemetry endpoints, `PATH`) or load plugin folders (`CLAUDE_CODE_PLUGIN_DIRS`,
-SEC-04 of review 16), the Claude apps gateway `/login` signs in to
+variables, its process launcher, OpenTelemetry endpoints and the `OTEL_LOG_*` switches that send
+what is said, `PATH`) or load plugin folders (`CLAUDE_CODE_PLUGIN_DIRS`, SEC-04 of review 16, and
+the plugin cache and seed folders), the Claude apps gateway `/login` signs in to
 (`forceLoginGatewayUrl` in global settings, which Claude Code 2.1.296 reads only there and only
 with `forceLoginMethod: "gateway"`; the entry says which, T107), a `permissions.defaultMode`
 that lets Claude act without asking (`bypassPermissions` and `auto` in global settings, where
 alone Claude Code takes them; `acceptEdits` from any settings file),
 `permissions.allow` rules and `permissions.additionalDirectories` new on this PC, a new or
-changed `sandbox` block, `enableAllProjectMcpServers`, MCP servers (the whole definition is
+changed `sandbox` block, new or changed `autoMode` rules in global settings (where alone Claude
+Code takes them), `enableAllProjectMcpServers`, MCP servers (the whole definition is
 compared, so a new `env` or `headersHelper` shows), files that commands here or in the bundle
 run (matched by path, also inside a quoted command line or next to shell punctuation; any
 file that can run: a script extension, no extension, the executable bit or a `#!` line) and the scripts next to them, known tool settings (ccstatusline), and skill, command and subagent files with
@@ -524,17 +527,22 @@ that is new or changed here before anything is written (`plugin-review.ts`, glob
 only): it writes the folder's files into a new temporary folder of its own (never a path read from
 the bundle) and runs `claude plugin validate --json` there, with an empty `CLAUDE_CONFIG_DIR` of its
 own, since Claude Code rewrites settings when it starts. It shows each module's `hooks:`, `calls:`,
-`env writes:` and `state writes:` lines, flags the risky hooks (`RISKY_MOD_HOOKS` in
-`reviewed-settings.ts`: `tool.check`, `classic.PreToolUse` and `classic.PermissionRequest`, which
-answer a tool call's permission question, also through a pattern that may select one; SEC-08 of
-review 16) and calls (`RISKY_MOD_CALLS`: `$.process`, `$.tool.call`, `$.command.run`,
-`$.agent.spawn`, `$.mcp`, `$.config.set`, `$.env.set`, `$.session.send`, `$.session.authorize`,
-`$.prompt.submit`, `$.model`, network calls, and `$.fs` writes; SEC-04) and offers the module's
+`env reads:`, `env writes:` and `state writes:` lines, flags the risky hooks (`RISKY_MOD_HOOKS` in
+`reviewed-settings.ts`: `tool.check`, `tool.judge`, `classic.PreToolUse` and
+`classic.PermissionRequest`, which answer a tool call's permission question, SEC-08 of review 16;
+and, from Claude Code's own guide to reviewing a mod, those that see or change tool calls, prompts,
+settings, the conversation, skills, requests or key presses; also through a pattern that may
+select one) and calls (`RISKY_MOD_CALLS`: `$.process`, `$.tool.call`, `$.command.run`,
+`$.agent.spawn`, `$.agent.call`, `$.mcp`, `$.config.set`, `$.env.set`, `$.session.send`,
+`$.session.authorize`, `$.session.messages`, `$.session.load`, `$.prompt.submit`, `$.model`,
+reading settings and environment variables, network calls, and `$.fs` writes; SEC-04), says when a
+module may take Enter in the prompt box or hand the terminal to a program, and offers the module's
 source, and lists classic command hooks with the same
 hook reader as settings. It also lists what Claude Code starts from the folder by itself, which
 validate does not name (SEC-02): MCP and LSP servers and monitors, from `.mcp.json`, `.lsp.json`,
 `monitors/monitors.json` or the `mcpServers`, `lspServers`, `hooks` and `monitors` that
-`plugin.json` declares, each with its command; these files, folders and keys are `plugins.runsCode`
+`plugin.json` declares, each with its command, and the commands in `bin/`, which Claude Code puts on
+the `PATH` of Claude's Bash; these files, folders and keys are `plugins.runsCode`
 in the paths data file, which the drift check reads too. A folder with code needs a yes or
 `--allow-commands`; `--yes` alone never writes it. A folder validate fails (exit 1) shows its errors
 and is written only after a person's yes, never by a flag. Without Claude Code or without `claude
@@ -648,6 +656,16 @@ T107), seen on a real Claude Code for the plugin and mod sync tasks; the test fi
   (checked again on 2.1.296).
 - `policy-limits.json.stamp.json` is state and never synced; so is `seed-admin/`, the scratch
   copies an `/ultrareview` upload makes (changelog for 2.1.295, T107).
+- Checked on 2.1.358 (compiled ahead of time, so its lists can no longer be read): every name of
+  the two lists below is still in the program; new in the folder are `child-logs/` (`claude
+remote-control` logs), `daemon.json` (workers the background service starts without asking),
+  `spares/` and `cc-plugin-buddy/` (the built-in buddy plugin's pets, tied to one account).
+  `skills/.trash/` holds claude.ai skills its sync removed: never pushed, refused by pull, and left
+  out when an older saved copy is split into things. The mod names come from
+  `mods/types/claude-code.d.ts` in the claude-code repository. `claude plugin marketplace add` and
+  `plugin install --json` answer as before, and the synced files keep their shape.
+- With `CLAUDE_CONFIG_DIR` set, Claude Code no longer reads `~/.claude` instructions (2.1.347);
+  agentnomad always took that one folder only.
 - The 2.1.296 program keeps two lists of the state in its folder: 49 folder names it skips when
   it walks a `.claude` folder, and 72 names a self-hosted runner leaves out when it copies the
   folder (T108; both in the test fixture `claude-code-state-names.ts`). Every name is in the

@@ -1,10 +1,10 @@
 /**
  * An excerpt of Claude Code's settings reference
  * (https://code.claude.com/docs/en/settings-reference.md), saved on 2026-10-11 for Claude Code
- * 2.1.296 (T109): the index table's heading and every row with the scope "Global config", plus
+ * 2.1.296 (T109) and brought up to 2.1.358 on 2026-12-28: the index table's heading and every row with the scope "Global config", plus
  * a few rows with other scopes. The drift check reads the `~/.claude.json` preference keys from it.
  */
-export const SETTINGS_REFERENCE_2026_10_11 = [
+export const SETTINGS_REFERENCE_2026_12_28 = [
   '## Settings index',
   '',
   '| Key | Description | Topic | Scope |',
@@ -25,11 +25,12 @@ export const SETTINGS_REFERENCE_2026_10_11 = [
   '| [`leftArrowOpensAgents`](#leftarrowopensagents) | Turn off the `←` shortcut that [backgrounds the session and opens agent view](/docs/en/agent-view#switch-sessions-without-leaving-the-terminal) | Global config settings | Global config |',
   '| [`permissionExplainerEnabled`](#permissionexplainerenabled) | Removed in v2.1.257, together with the `Ctrl+E` command explanation on shell permission prompts | Global config settings | Global config |',
   "| [`prStatusFooterEnabled`](#prstatusfooterenabled) | Turn off the prompt footer's [PR review status](/docs/en/interactive-mode#pr-review-status) badge and the pull request check behind it | Global config settings | Global config |",
+  '| [`showNotificationPreviews`](#shownotificationpreviews) | Choose whether [desktop notifications](/docs/en/terminal-config#get-a-terminal-bell-or-notification) preview the conversation | Global config settings | Global config |',
   "| [`teammateDefaultModel`](#teammatedefaultmodel) | Removed in v2.1.234; see [Specify teammates and models](/docs/en/agent-teams#specify-teammates-and-models) for how Claude Code picks a teammate's model | Global config settings | Global config |",
 ].join('\n');
 
 /** The "Global config" keys of that excerpt, in its order. */
-export const GLOBAL_CONFIG_KEYS_2026_10_11 = [
+export const GLOBAL_CONFIG_KEYS_2026_12_28 = [
   'autoConnectIde',
   'autoInstallIdeExtension',
   'claudeInChromeDefaultEnabled',
@@ -41,5 +42,6 @@ export const GLOBAL_CONFIG_KEYS_2026_10_11 = [
   'leftArrowOpensAgents',
   'permissionExplainerEnabled',
   'prStatusFooterEnabled',
+  'showNotificationPreviews',
   'teammateDefaultModel',
 ];

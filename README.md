@@ -298,10 +298,12 @@ Code. Push saves it with the rest of `skills/` (never `.claude-plugin/types/`, w
 Code generates) and names it in its summary. Before pull writes a new or changed one, it runs
 `claude plugin validate` on a copy and shows what each module hooks into, calls and writes, and the
 MCP servers, LSP servers and monitors Claude Code starts from the folder (`.mcp.json`, `.lsp.json`,
-`monitors/` or `plugin.json`). It flags hooks that decide tool permissions (they can allow every
-Bash command without a prompt) and calls that run programs, tools (Bash included), commands or
+`monitors/` or `plugin.json`), and any commands in `bin/`, which Claude's Bash finds first. It flags
+hooks that decide tool permissions (they can allow every Bash command without a prompt), hooks that
+see or change your tool calls, prompts, settings, conversation or key presses, and calls that run programs, tools (Bash included), commands or
 subagents, start or call MCP servers, change settings or environment variables, send prompts, use
-your Claude login, write files, call the model or use the network; you can read the module first.
+your Claude login, read your settings, environment variables or conversations, write files, call the
+model or use the network; you can read the module first.
 A plugin with code is
 written only after your yes or with `--allow-commands`; `--yes` alone never writes it, and one that
 validate finds broken needs your yes. Without Claude Code on the PC, the plugin counts as unreviewed
