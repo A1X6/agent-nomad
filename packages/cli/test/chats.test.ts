@@ -198,7 +198,9 @@ describe('push: chats are saved only when picked', () => {
     expect(labels?.find((label) => label.startsWith('site:'))).not.toContain('[');
   });
 
-  it('shows the list again, with the ticks kept, until the picked ones fit', async () => {
+  // Some 7 MB of chats, saved twice: over the usual 5 seconds on a CI machine that measures coverage.
+  const LARGE = { timeout: 60_000 };
+  it('shows the list again, with the ticks kept, until the picked ones fit', LARGE, async () => {
     const { server, one } = await laptop();
     const noise = () => chat(randomBytes(2_600_000).toString('base64'));
     await one.writeChat(A, noise(), '/work/app');
@@ -217,23 +219,29 @@ describe('push: chats are saved only when picked', () => {
     expect(revisionOn(server, GLOBAL_SCOPE_KEY)).toBe(1);
   });
 
-  it('names a chat too large to save at all, and leaves out ones no person typed in', async () => {
-    const { one } = await laptop();
-    await one.writeChat(
-      A,
-      chat(randomBytes(5_500_000).toString('base64'), { title: 'Huge' }),
-      '/w',
-    );
-    await one.writeChat(
-      C,
-      jsonl({ type: 'user', entrypoint: 'sdk-cli', message: { content: 'x' } }),
-      '/w',
-    );
-    const run = await one.push(['choose', same]);
-    expect(run.text).toContain('chat "Huge": it is');
-    const values = run.lists[0]?.groups.flatMap(({ choices }) => choices.map(({ value }) => value));
-    expect(values).not.toContain(id(C));
-  });
+  it(
+    'names a chat too large to save at all, and leaves out ones no person typed in',
+    LARGE,
+    async () => {
+      const { one } = await laptop();
+      await one.writeChat(
+        A,
+        chat(randomBytes(5_500_000).toString('base64'), { title: 'Huge' }),
+        '/w',
+      );
+      await one.writeChat(
+        C,
+        jsonl({ type: 'user', entrypoint: 'sdk-cli', message: { content: 'x' } }),
+        '/w',
+      );
+      const run = await one.push(['choose', same]);
+      expect(run.text).toContain('chat "Huge": it is');
+      const values = run.lists[0]?.groups.flatMap(({ choices }) =>
+        choices.map(({ value }) => value),
+      );
+      expect(values).not.toContain(id(C));
+    },
+  );
 
   it("a project's push offers only that project's chats", async () => {
     const { one } = await laptop();
