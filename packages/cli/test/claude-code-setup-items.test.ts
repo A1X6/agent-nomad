@@ -183,6 +183,22 @@ describe('what goes together in a Claude Code setup', () => {
     ]);
   });
 
+  it('removed skills in an older saved copy are no thing to choose, and go when it is joined', () => {
+    const from = split([
+      collected('skills/.trash/1796-a/brag/SKILL.md', '# brag'),
+      collected('skills/mine/SKILL.md', '# mine'),
+    ]);
+    expect(from.items.map((item) => item.id)).toEqual(['skills/mine']);
+    const joined = joinSetups([{ from, take: new Set(['skills/mine']) }]);
+    expect(paths(joined)).toEqual(['skills/mine/SKILL.md']);
+  });
+
+  it('.claude/AGENTS.md is an instruction file like the others', () => {
+    expect(split([collected('.claude/AGENTS.md', '# Team')]).items).toMatchObject([
+      { id: 'instructions/.claude/AGENTS.md', group: 'basics' },
+    ]);
+  });
+
   it('taking one MCP server out leaves the other and the preferences', () => {
     expect(json(without(GLOBAL, 'mcp/github'), '.agentnomad/claude.json')).toEqual({
       mcpServers: { docs: { url: 'https://docs.example' } },

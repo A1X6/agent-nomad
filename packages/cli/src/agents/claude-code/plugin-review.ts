@@ -11,6 +11,7 @@ import type { Prompter, Reporter } from '../../ui/prompter.ts';
 import type { CollectedFile } from '../adapter.ts';
 import type { ExecutableLookupSystem } from '../shared/detector-system.ts';
 import { describeServer } from './command-review.ts';
+import { foldedName } from '../shared/bundle-paths.ts';
 import { findClaudeExecutable } from './detector.ts';
 import { createProgramCli, type ProgramCli } from './plugin-sync.ts';
 import { riskOfCall, riskOfHook } from './reviewed-settings.ts';
@@ -181,7 +182,10 @@ interface ModuleReview {
    * `tool.check hook (decides tool permissions, can allow Bash)` (SEC-08 of review 16).
    */
   readonly risky: readonly string[];
-  /** The environment variables and state it writes, e.g. `env writes: FOO` (SEC-04). */
+  /**
+   * The environment variables and state it writes and the variables it reads, e.g.
+   * `env writes: FOO` (SEC-04).
+   */
   readonly writes: readonly string[];
 }
 
@@ -198,14 +202,24 @@ export interface PluginReview {
   readonly commandHooks: readonly string[];
   /**
    * What Claude Code starts from the folder by itself (SEC-02): MCP and LSP servers and
-   * monitors, e.g. `monitor watch: bash watch.sh`.
+   * monitors, e.g. `monitor watch: bash watch.sh`; also the commands in `bin/`.
    */
   readonly starts: readonly string[];
   /** It runs code inside Claude Code, or could not be checked: it needs a yes. */
   readonly runsCode: boolean;
 }
 
-const NOTE = /^(.+?) (hooks|calls|env writes|state writes): (.*)$/;
+const NOTE = /^(.+?) (hooks|calls|env reads|env writes|state writes): (.*)$/;
+
+/**
+ * What validate says a module may do besides its hooks and calls (2.1.358), e.g. `may take Enter
+ * in the prompt box`, with what the review says of it. `may use sandbox on $.process` only runs
+ * a program in the sandbox, so it is not one.
+ */
+const MAY_NOTES: readonly { readonly note: RegExp; readonly does: string }[] = [
+  { note: /^(.+?) may take Enter in the prompt box$/, does: 'may take Enter in the prompt box' },
+  { note: /^(.+?) may use terminal on \$\.process$/, does: 'may hand your terminal to a program' },
+];
 
 /** What validate writes on a `calls:` line when a module calls no `$` method. */
 const NO_CALLS = 'nothing on $';
@@ -250,16 +264,27 @@ const moduleFile = (module: string) => insideFolder(['hooks', ...module.split('/
 
 /** The modules in validate's notes, in the order it lists them. */
 function modulesOf(notes: readonly string[]): ModuleReview[] {
-  const modules = new Map<string, { hooks: string[]; calls: string[]; writes: string[] }>();
+  const modules = new Map<
+    string,
+    { hooks: string[]; calls: string[]; writes: string[]; may: string[] }
+  >();
+  const moduleOf = (name: string) => {
+    const found = modules.get(name) ?? { hooks: [], calls: [], writes: [], may: [] };
+    modules.set(name, found);
+    return found;
+  };
   for (const note of notes) {
+    for (const { note: pattern, does } of MAY_NOTES) {
+      const name = pattern.exec(note)?.[1];
+      if (name !== undefined) moduleOf(name).may.push(does);
+    }
     const match = NOTE.exec(note);
     if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) continue;
-    const found = modules.get(match[1]) ?? { hooks: [], calls: [], writes: [] };
+    const found = moduleOf(match[1]);
     if (match[2] === 'hooks' || match[2] === 'calls') found[match[2]].push(...listed(match[3]));
     else if (match[3].trim() !== 'nothing') found.writes.push(`${match[2]}: ${match[3]}`);
-    modules.set(match[1], found);
   }
-  return [...modules].map(([module, found]) => ({
+  return [...modules].map(([module, { may, ...found }]) => ({
     module,
     ...found,
     risky: [
@@ -271,6 +296,7 @@ function modulesOf(notes: readonly string[]): ModuleReview[] {
         const does = riskOfCall(call);
         return does === null ? [] : [`${call} (${does})`];
       }),
+      ...may,
     ],
   }));
 }
@@ -368,6 +394,12 @@ function startsOf(files: readonly CollectedFile[], manifest: Record<string, unkn
         );
       }
     }
+  }
+  // On the PATH of Claude's Bash commands, so a `git` there runs in place of the real one.
+  const programs = files.filter((file) => /^bin\/[^/]+$/.test(foldedName(file.path)));
+  if (programs.length > 0) {
+    const names = programs.map((file) => file.path.slice('bin/'.length)).sort();
+    lines.push(`commands for Claude's Bash (bin/): ${names.join(', ')}`);
   }
   return lines;
 }

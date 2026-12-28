@@ -2,8 +2,10 @@
  * The state names Claude Code keeps in its own folder, as its program lists them (T108). Read
  * from the 2.1.296 program (claude.exe) on 2026-10-11, never from a real ~/.claude. A newer
  * Claude Code that adds a name is a new dated list here, so the drift is a failing test.
+ * On 2026-12-28 the 2.1.358 program, compiled ahead of time, no longer shows its lists, but still
+ * holds each name; `STATE_NAMES_2_1_358` are the ones found since.
  */
-export const STATE_NAMES_VERSION = '2.1.296';
+export const STATE_NAMES_VERSION = '2.1.358';
 
 /** The folder names the program skips as state when it walks a .claude folder (49). */
 export const STATE_FOLDER_NAMES = [
@@ -138,7 +140,13 @@ const STATE_LEFT_OUT_OF_COPIES = [
   '.cc-writes',
 ] as const;
 
-/** Every state name of the program: both lists above, each name once. */
+/**
+ * State names newer than those lists, named by the 2.1.358 program and, for `child-logs`, its
+ * .claude directory docs.
+ */
+const STATE_NAMES_2_1_358 = ['cc-plugin-buddy', 'child-logs', 'daemon.json', 'spares'] as const;
+
+/** Every state name of the program: the lists above, each name once. */
 export const STATE_NAMES: readonly string[] = [
-  ...new Set([...STATE_FOLDER_NAMES, ...STATE_LEFT_OUT_OF_COPIES]),
+  ...new Set([...STATE_FOLDER_NAMES, ...STATE_LEFT_OUT_OF_COPIES, ...STATE_NAMES_2_1_358]),
 ];

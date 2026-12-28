@@ -9,7 +9,7 @@ import {
   valueOrNull,
 } from '../../system/json.ts';
 import type { CollectedFile, ItemGroup, SetupItem, SetupItems } from '../adapter.ts';
-import { foldedName } from '../shared/bundle-paths.ts';
+import { foldedName, underFolder } from '../shared/bundle-paths.ts';
 import { jsonFile } from '../shared/file-gathering.ts';
 import { ACCOUNT_PLUGINS_PART } from './account-plugins.ts';
 import { ACCOUNT_SKILLS_PART } from './account-skills.ts';
@@ -353,6 +353,9 @@ function splitSharedFile(file: CollectedFile, context: PluginContext, to: ItemBu
   return true;
 }
 
+/** Where Claude Code keeps claude.ai skills its sync removed; never synced. */
+const REMOVED_SKILLS = 'skills/.trash';
+
 /** Folders whose every entry (`skills/review/`, `agents/tester.md`) is one thing. */
 const ENTRY_FOLDERS: Readonly<Record<string, { group: GroupId; what: string }>> = {
   skills: { group: 'skills', what: '' },
@@ -376,6 +379,7 @@ const INSTRUCTIONS: ReadonlySet<string> = new Set([
   'CLAUDE.local.md',
   'AGENTS.md',
   '.claude/CLAUDE.md',
+  '.claude/AGENTS.md',
 ]);
 
 /** The first part of `path` after `prefix`: `skills/a/b.md` after `skills/` → `a`. */
@@ -466,7 +470,10 @@ function addWholeFile(
 /** How a Claude Code setup splits into things; every file goes to at least one. */
 export const CLAUDE_CODE_ITEMS: SetupItems = {
   groups: Object.values(GROUPS),
-  split(files) {
+  split(all) {
+    // A copy saved before 2.1.358 was reviewed may hold skills claude.ai's sync removed: pull
+    // refuses them, so they are no thing to choose, and the next push of single things drops them.
+    const files = all.filter((file) => !underFolder(file.path, REMOVED_SKILLS));
     const to = new ItemBuilder();
     const context = pluginContext(files);
     const plugins = new Map(

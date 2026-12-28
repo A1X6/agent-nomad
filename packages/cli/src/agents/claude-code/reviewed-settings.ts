@@ -15,10 +15,27 @@ export const COMMAND_SETTINGS = [
   'gcpAuthRefresh',
   'otelHeadersHelper',
   'fileSuggestion',
+  // Adds headers to every model request (2.1.341), and the launcher in front of the background
+  // processes on macOS and Linux (2.1.210); both from user settings.
+  'customHeadersHelper',
+  'processWrapper',
   // `{ type: "command", command }`, run for each subagent's status line (named by the
-  // changelog for 2.1.293; read from any settings file by the 2.1.296 program, T107).
+  // changelog for 2.1.293; read from any settings file by the 2.1.296 program, T107). Claude
+  // Code 2.1.323 removed it; an older one still runs it.
   'subagentStatusLine',
 ];
+
+/**
+ * Entries (`{ id, name, command }`) of the desktop app's machine list: it runs an entry's
+ * command to get a host to connect to. Read from user settings.
+ */
+export const SSH_HOST_COMMANDS_SETTING = 'sshHostCommands';
+
+/**
+ * The user's own rules for the auto mode classifier, read from user settings: `allow` and
+ * `environment` make it let more through, and a list without `"$defaults"` drops its built-in rules.
+ */
+export const AUTO_MODE_SETTING = 'autoMode';
 
 /**
  * The Claude apps gateway that `/login` signs in to, so every request goes there (changelog
@@ -39,19 +56,29 @@ const REDIRECT_VARIABLES = [
   'ANTHROPIC_BEDROCK_MANTLE_BASE_URL',
   'ANTHROPIC_VERTEX_BASE_URL',
   'ANTHROPIC_FOUNDRY_BASE_URL',
+  'ANTHROPIC_AWS_BASE_URL',
+  'ANTHROPIC_GOOGLE_CLOUD_BASE_URL',
   'ANTHROPIC_CUSTOM_HEADERS',
   'HTTPS_PROXY',
   'HTTP_PROXY',
+  'ALL_PROXY',
   'NO_PROXY',
   'NODE_EXTRA_CA_CERTS',
   'CLAUDE_CODE_SHELL',
   'CLAUDE_CODE_SHELL_PREFIX',
   'CLAUDE_CODE_GIT_BASH_PATH',
+  'CLAUDE_CODE_PROCESS_WRAPPER',
   'OTEL_EXPORTER_OTLP_ENDPOINT',
   'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT',
   'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT',
   'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',
+  'BETA_TRACING_ENDPOINT',
   'OTEL_LOG_USER_PROMPTS',
+  'OTEL_LOG_ASSISTANT_RESPONSES',
+  'OTEL_LOG_SYSTEM_PROMPTS',
+  'OTEL_LOG_TOOL_CONTENT',
+  'OTEL_LOG_TOOL_DETAILS',
+  'OTEL_LOG_RAW_API_BODIES',
   'PATH',
 ];
 
@@ -66,9 +93,16 @@ export const isRedirectVariable = (name: string): boolean => REDIRECT_NAMES.has(
  */
 export const PLUGIN_DIRS_VARIABLE = 'CLAUDE_CODE_PLUGIN_DIRS';
 
+/** Every `env` name that says where Claude Code loads plugins, and so code, from. */
+const PLUGIN_FOLDER_VARIABLES = [
+  PLUGIN_DIRS_VARIABLE,
+  'CLAUDE_CODE_PLUGIN_CACHE_DIR',
+  'CLAUDE_CODE_PLUGIN_SEED_DIR',
+];
+
 /** A settings `env` name the review shows: a redirect variable or the plugin folders. */
 export const isWatchedVariable = (name: string): boolean =>
-  isRedirectVariable(name) || name.toUpperCase() === PLUGIN_DIRS_VARIABLE;
+  isRedirectVariable(name) || PLUGIN_FOLDER_VARIABLES.includes(name.toUpperCase());
 
 /**
  * Permission and sandbox settings that let Claude Code act without asking (T44, T55). Each
@@ -79,15 +113,17 @@ const LOOSENING_SETTINGS = [
   'permissions.allow',
   'permissions.additionalDirectories',
   'sandbox',
+  AUTO_MODE_SETTING,
   'enableAllProjectMcpServers',
 ];
 
 /** Everything above, for the drift check's watch list. */
 export const WATCHED_SETTINGS: readonly string[] = [
   ...COMMAND_SETTINGS,
+  SSH_HOST_COMMANDS_SETTING,
   ...LOOSENING_SETTINGS,
   ...REDIRECT_VARIABLES,
-  PLUGIN_DIRS_VARIABLE,
+  ...PLUGIN_FOLDER_VARIABLES,
   LOGIN_GATEWAY_SETTING,
 ];
 
@@ -97,11 +133,14 @@ export const WATCHED_SETTINGS: readonly string[] = [
  * never the program, path or prompt, so the review offers the module's source. Checked against
  * the 2.1.296 program's own list of methods (SEC-04 of review 15): `$.tool.call` runs any tool
  * of the session by name, Bash included, and `$.session.authorize` makes `$.http.fetch` send
- * the user's Claude login headers (SEC-08 of review 16).
+ * the user's Claude login headers (SEC-08 of review 16). Checked again on 2.1.358, whose mods
+ * also read environment variables, settings and other saved conversations, and swap the
+ * conversation. Its own tool calls raise no permission prompt since 2.1.321.
  */
 const RISKY_MOD_CALLS: readonly { readonly prefix: string; readonly does: string }[] = [
   { prefix: '$.process', does: 'runs programs' },
-  { prefix: '$.tool.call', does: 'runs tools, Bash included' },
+  { prefix: '$.tool.call', does: 'runs tools without asking, Bash included' },
+  { prefix: '$.agent.call', does: 'runs tools as a subagent, Bash included' },
   { prefix: '$.command.run', does: 'runs commands' },
   { prefix: '$.agent.spawn', does: 'runs subagents' },
   { prefix: '$.mcp', does: 'starts or calls MCP servers' },
@@ -109,6 +148,10 @@ const RISKY_MOD_CALLS: readonly { readonly prefix: string; readonly does: string
   { prefix: '$.env.set', does: 'sets environment variables' },
   { prefix: '$.session.send', does: 'sends prompts' },
   { prefix: '$.session.authorize', does: 'uses your Claude login' },
+  { prefix: '$.session.messages', does: 'reads your conversations' },
+  { prefix: '$.session.load', does: 'switches, clears or rewinds the conversation' },
+  { prefix: '$.settings.read', does: 'reads your settings, keys in them included' },
+  { prefix: '$.env.get', does: 'reads environment variables, keys included' },
   { prefix: '$.prompt.submit', does: 'sends prompts' },
   { prefix: '$.model', does: 'calls the model' },
   { prefix: '$.net', does: 'uses the network' },
@@ -148,12 +191,22 @@ export function riskOfCall(call: string): string | null {
  * `RISKY_MOD_CALLS` (SEC-08 of review 16). In the 2.1.296 program a `tool.check` hook answers
  * a tool call's permission question with `{ decision }` and a `classic.PreToolUse` hook with
  * `{ allow: true }`; a `PermissionRequest` hook answers the permission dialog (hooks docs).
- * Each can allow every Bash command the model proposes, with no prompt.
+ * Each can allow every Bash command the model proposes, with no prompt. From 2.1.358's
+ * type list and its guide to reviewing a mod: `tool.judge` answers in place of the auto mode
+ * classifier, and the others see or change what is run, read or typed.
  */
 const RISKY_MOD_HOOKS: readonly { readonly event: string; readonly does: string }[] = [
   { event: 'tool.check', does: 'decides tool permissions, can allow Bash' },
   { event: 'classic.PreToolUse', does: 'decides tool permissions, can allow Bash' },
   { event: 'classic.PermissionRequest', does: 'decides tool permissions, can allow Bash' },
+  { event: 'tool.judge', does: 'decides tool permissions, can allow Bash' },
+  { event: 'tool.call', does: 'sees and can change every tool call' },
+  { event: 'prompt.submit', does: 'sees and can change your prompts' },
+  { event: 'settings.read', does: 'can change your settings, permissions included' },
+  { event: 'session.append', does: 'can change what is kept of the conversation' },
+  { event: 'skill.prompt', does: 'can change what a skill tells Claude' },
+  { event: 'http.fetch', does: "sees and can change Claude Code's own requests" },
+  { event: 'ui.key', does: 'sees the keys you press' },
 ];
 
 /**
