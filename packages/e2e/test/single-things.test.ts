@@ -41,6 +41,20 @@ it.skipIf(process.env['E2E_STEP'] !== undefined)(
       ok(await first.run(['register', ...LOGIN, '--yes'], stdin));
       ok(await first.run(['push', '--global', '--yes']));
 
+      // A past chat: only when named, and the project may be in another folder on the other PC.
+      const chat = `${JSON.stringify({ type: 'user', message: { content: 'chat-of-the-laptop' }, cwd: first.project })}\n`;
+      const chatId = '11111111-1111-4111-8111-111111111111';
+      const chatFile = (pc: typeof first) =>
+        join(
+          pc.home,
+          '.claude',
+          'projects',
+          pc.project.replace(/[^A-Za-z0-9]/g, '-'),
+          `${chatId}.jsonl`,
+        );
+      await write(chatFile(first), chat);
+      ok(await first.run(['push', '--project', 'app', '--only', `chats/${chatId}`]));
+
       await write(join(claude, 'CLAUDE.md'), 'unfinished-rules');
       await write(join(claude, 'skills', 'notes', 'SKILL.md'), 'notes-skill-text');
       ok(await first.run(['push', '--global', '--only', 'skills/notes', '--remove', 'mcp/beta']));
@@ -51,6 +65,8 @@ it.skipIf(process.env['E2E_STEP'] !== undefined)(
 
       ok(await second.run(['login', ...LOGIN], stdin));
       ok(await second.run(['pull', '--global', '--only', 'skills/notes,instructions/CLAUDE.md']));
+      ok(await second.run(['pull', '--project', 'app', '--yes']));
+      expect(await read(chatFile(second))).toBe(chat);
       const there = join(second.home, '.claude');
       expect(await read(join(there, 'skills', 'notes', 'SKILL.md'))).toBe('notes-skill-text');
       expect(await read(join(there, 'CLAUDE.md'))).toBe('rules-of-the-laptop');
@@ -67,6 +83,7 @@ it.skipIf(process.env['E2E_STEP'] !== undefined)(
       expect(typo.stderr).toContain('skills/notes');
 
       expectNoLeaks(server, await secretsOf(USER, first, second), [
+        'chat-of-the-laptop',
         'rules-of-the-laptop',
         'review-skill-text',
         'notes-skill-text',

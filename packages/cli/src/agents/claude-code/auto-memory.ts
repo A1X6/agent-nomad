@@ -72,6 +72,41 @@ export async function repositoryRoot(
   }
 }
 
+/** The folder a project's entry in `projects/` is looked up for. */
+export interface ProjectFolderInput extends Omit<AutoMemoryInput, 'projectDir' | 'homedir'> {
+  /** The path the folder is named from. */
+  readonly root: string;
+}
+
+/**
+ * The folder in `<base>/projects/` that Claude Code keeps for the path `root`, whether it is
+ * there yet or not; `null` for a name over 200 characters whose hashed folder is not here.
+ */
+export async function findProjectFolder(input: ProjectFolderInput): Promise<string | null> {
+  const path = pathsOf(input.platform);
+  const projects = path.join(input.baseDir, 'projects');
+  const fixedName = input.env['CLAUDE_CODE_PROJECT_DIR_NAME']?.trim();
+  if (fixedName && input.env['CLAUDE_CONFIG_DIR']?.trim()) return path.join(projects, fixedName);
+
+  const name = projectDirName(input.root);
+  const entries = await readdir(projects).catch(() => [] as string[]);
+  const windows = input.platform === 'win32';
+  const matches = (entry: string, expected: string) =>
+    windows ? entry.toLowerCase() === expected.toLowerCase() : entry === expected;
+
+  if (name.length <= MAX_PROJECT_DIR_NAME) {
+    // Windows paths ignore case, so the folder may have been named from other casing.
+    return path.join(projects, entries.find((entry) => matches(entry, name)) ?? name);
+  }
+  // Longer names are cut to 200 characters plus a hash; use the one folder that fits.
+  const prefix = `${name.slice(0, MAX_PROJECT_DIR_NAME)}-`;
+  const candidates = entries.filter((entry) =>
+    windows ? entry.toLowerCase().startsWith(prefix.toLowerCase()) : entry.startsWith(prefix),
+  );
+  const [only] = candidates;
+  return candidates.length === 1 && only !== undefined ? path.join(projects, only) : null;
+}
+
 /** What finding a memory folder needs to know about this PC, whatever the project. */
 type MachineInput = Pick<AutoMemoryInput, 'baseDir' | 'homedir' | 'platform'>;
 
@@ -138,32 +173,11 @@ export async function findAutoMemory(input: AutoMemoryInput): Promise<AutoMemory
   const shared = await configuredDirectory(path.join(input.baseDir, 'settings.json'), input);
   if (shared !== null) return { kind: 'shared', dir: shared };
 
-  const projects = path.join(input.baseDir, 'projects');
-  const fixedName = input.env['CLAUDE_CODE_PROJECT_DIR_NAME']?.trim();
-  if (fixedName && input.env['CLAUDE_CONFIG_DIR']?.trim()) {
-    return { kind: 'folder', dir: path.join(projects, fixedName, 'memory') };
-  }
-
-  const name = projectDirName(await repositoryRoot(input.projectDir, input.platform));
-  const entries = await readdir(projects).catch(() => [] as string[]);
-  const windows = input.platform === 'win32';
-  const matches = (entry: string, expected: string) =>
-    windows ? entry.toLowerCase() === expected.toLowerCase() : entry === expected;
-
-  if (name.length <= MAX_PROJECT_DIR_NAME) {
-    // Windows paths ignore case, so the folder may have been named from other casing.
-    const existing = entries.find((entry) => matches(entry, name)) ?? name;
-    return { kind: 'folder', dir: path.join(projects, existing, 'memory') };
-  }
-  // Longer names are cut to 200 characters plus a hash; use the one folder that fits.
-  const prefix = `${name.slice(0, MAX_PROJECT_DIR_NAME)}-`;
-  const candidates = entries.filter((entry) =>
-    windows ? entry.toLowerCase().startsWith(prefix.toLowerCase()) : entry.startsWith(prefix),
-  );
-  const [only] = candidates;
-  return candidates.length === 1 && only !== undefined
-    ? { kind: 'folder', dir: path.join(projects, only, 'memory') }
-    : { kind: 'unknown' };
+  const root = await repositoryRoot(input.projectDir, input.platform);
+  const folder = await findProjectFolder({ ...input, root });
+  return folder === null
+    ? { kind: 'unknown' }
+    : { kind: 'folder', dir: path.join(folder, 'memory') };
 }
 
 /** The one folder `autoMemoryDirectory` in user settings names for every project (T110). */

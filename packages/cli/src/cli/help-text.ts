@@ -83,8 +83,9 @@ export const QUESTION_REASON = {
 export const ITEM_QUESTIONS = {
   push: {
     how: 'What to save?',
-    allHint: "this PC's whole setup; memory, keys and plugin data are asked about next",
-    chooseHint: 'add, update or remove single things; the rest stays as it is saved',
+    allHint:
+      "this PC's whole setup; memory, keys and plugin data are asked about next, chats are not in it",
+    chooseHint: 'add, update or remove single things, chats too; the rest stays as it is saved',
     list: (setup: string) =>
       `Tick what the saved ${setup} should hold. A group's name ticks all of it.`,
     unticked: (names: string) => `You unticked things that are saved: ${names}. What to do?`,
@@ -163,7 +164,9 @@ export function contentsHelp(
       item(contents.globalLabel, [...contents.global, ...contents.globalAlso]),
       item('a project', [...contents.project, ...contents.projectAlso]),
       `  ${groups.chosen}:`,
-      ...chosen.map(({ flag, help }) => wrap('    ', `${flag}: ${help}`)),
+      ...[...chosen, ...(which === 'push' && contents.picked ? [contents.picked] : [])].map(
+        ({ flag, help }) => wrap('    ', `${flag}: ${help}`),
+      ),
       `  ${groups.never}:`,
       item(contents.globalLabel, [...contents.globalNever, ...contents.globalNeverAlso]),
       item('a project', contents.projectNever),

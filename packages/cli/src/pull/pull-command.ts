@@ -33,6 +33,7 @@ import {
   compareSetups,
   envNamesIn,
   groupsOf,
+  holdsPicked,
   idsNamed,
   portableBundleFiles,
   portableFiles,
@@ -132,6 +133,8 @@ export interface PlannedRestore {
   readonly env: { readonly section: EnvSection; readonly toAdd: readonly string[] } | null;
   /** Ids of things that were not picked and differ here, noted for this PC's next push. */
   readonly leftOut?: readonly string[];
+  /** The saved copy holds things only picked by themselves (chats), noted for the next push. */
+  readonly hasPicked?: boolean;
   /** The agent's own answers for this setup: how to write it and what follows (T61). */
   readonly agentPlan: AgentRestorePlan;
 }
@@ -588,6 +591,9 @@ export function createPullPlanner(deps: PullDeps) {
           env,
           picked: ready.picked,
           ...(ready.picked !== null && { leftOut: ready.picked.leftOut }),
+          hasPicked:
+            ready.adapter.items !== undefined &&
+            holdsPicked(ready.adapter.items, rawFiles(ready.bundle.files)),
         });
       }
       // Once for the whole pull: a name given to --env-values that no setup saved a value for
@@ -648,6 +654,7 @@ export function createPullApplier(deps: PullApplyDeps) {
     await deps.localState().setRevision(adapter.id, setup.scopeKey, revision, {
       partial: declined || planned.agentPlan.declined === true || notAsked.length > 0,
       ...(planned.leftOut !== undefined && { leftOut: planned.leftOut }),
+      ...(planned.hasPicked === true && { picked: true }),
     });
     if (setup.projectName !== null)
       await deps.localState().rememberProject(deps.cwd, setup.projectName);

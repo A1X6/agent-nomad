@@ -72,6 +72,10 @@ export function splitSetup(rules: SetupItems, files: readonly CollectedFile[]): 
   };
 }
 
+/** Whether a setup holds things that are only picked by themselves (chats). */
+export const holdsPicked = (rules: SetupItems, files: readonly CollectedFile[]): boolean =>
+  rules.pickedOnly !== undefined && rules.split(files).some((item) => item.pickedOnly === true);
+
 /** The file as a JSON object; `null` also when writing it back would change a number in it. */
 function jsonObjectIn(file: CollectedFile): Record<string, unknown> | null {
   const value = valueOrNull(parseJsonWith(JsonObjectSchema, file.content));
@@ -162,7 +166,11 @@ export function compareSetups(
     ...here.items.map((item): ListedItem => {
       const other = savedById.get(item.id);
       if (other === undefined) return { item, state: 'only-here' };
-      return { item, state: sameFiles(item.files, other.files) ? 'same' : 'changed' };
+      const same =
+        item.fingerprint !== undefined && other.fingerprint !== undefined
+          ? item.fingerprint === other.fingerprint
+          : sameFiles(item.files, other.files);
+      return { item, state: same ? 'same' : 'changed' };
     }),
     ...saved.items
       .filter((item) => !hereIds.has(item.id))

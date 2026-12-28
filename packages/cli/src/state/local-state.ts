@@ -15,6 +15,9 @@ const PARTIAL = '#partial';
  */
 const LEFT_OUT = '#left-out:';
 
+/** Suffix of the note that the saved copy holds things only picked by themselves (chats). */
+const PICKED = `#picked${PARTIAL}`;
+
 /**
  * Key in the projects map that names the account the revisions belong to (T56). Kept in that
  * map so older versions, which refuse unknown keys, still read the file; it never matches a
@@ -90,8 +93,12 @@ export interface LocalState {
       partial?: boolean;
       /** Ids of things whose saved copy this PC does not follow; replaces the ones noted before. */
       leftOut?: readonly string[];
+      /** The saved copy holds things only picked by themselves (chats). */
+      picked?: boolean;
     },
   ): Promise<void>;
+  /** Whether the saved copy this PC last had holds things only picked by themselves. */
+  hasPicked(agent: string, scopeKey: string): Promise<boolean>;
   /** The things this PC left out of its last pull, so a push keeps their saved copies. */
   leftOutOf(agent: string, scopeKey: string): Promise<readonly string[]>;
   /** Whether this PC's last pull of the setup did not restore everything (T46, BUG-05). */
@@ -177,6 +184,7 @@ export function createLocalState(options: LocalStateOptions): LocalState {
         );
         state.revisions[key] = revision;
         if (setOptions.partial === true) state.revisions[`${key}${PARTIAL}`] = 1;
+        if (setOptions.picked === true) state.revisions[`${key}${PICKED}`] = 1;
         for (const id of setOptions.leftOut ?? [])
           state.revisions[`${key}${LEFT_OUT}${id}${PARTIAL}`] = 1;
       });
@@ -186,6 +194,9 @@ export function createLocalState(options: LocalStateOptions): LocalState {
       return Object.keys((await server())?.revisions ?? {})
         .filter((name) => name.startsWith(start) && name.endsWith(PARTIAL))
         .map((name) => name.slice(start.length, -PARTIAL.length));
+    },
+    async hasPicked(agent, scopeKey) {
+      return (await server())?.revisions[`${agent}/${scopeKey}${PICKED}`] !== undefined;
     },
     async isPartial(agent, scopeKey) {
       return (await server())?.revisions[`${agent}/${scopeKey}${PARTIAL}`] !== undefined;

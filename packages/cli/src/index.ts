@@ -4,6 +4,7 @@ export * from './agents/claude-code/account-plugins.ts';
 export * from './agents/claude-code/account-skills.ts';
 export * from './agents/claude-code/after-restore.ts';
 export * from './agents/claude-code/auto-memory.ts';
+export * from './agents/claude-code/chats.ts';
 export * from './agents/claude-code/claude-code-adapter.ts';
 export * from './agents/claude-code/claude-code-contents.data.ts';
 export * from './agents/claude-code/claude-code-paths.data.ts';

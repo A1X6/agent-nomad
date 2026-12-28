@@ -120,6 +120,7 @@ const PUSH_TAGS = {
  * The list push shows. The ticks are what the saved copy will hold. The first time everything but
  * private things is ticked; later what is saved already is, so one new tick adds one thing. A
  * thing that differs starts unticked when the saved one may be the newer (`mayBeNewer`).
+ * `before`: the ticks of an earlier answer, when the list is shown again.
  */
 export async function askForPush(
   prompter: Pick<Prompter, 'groupMultiselect' | 'multiselect' | 'select'>,
@@ -127,11 +128,13 @@ export async function askForPush(
   groups: readonly ItemGroup[],
   listed: readonly ListedItem[],
   mayBeNewer: (id: string) => boolean,
+  before?: ReadonlySet<string>,
 ): Promise<PushSelection> {
   const optIn = new Set(groups.filter((group) => group.optIn === true).map((group) => group.id));
   const firstSave = !listed.some(isSaved);
   const initial = listed
     .filter(({ item, state }) => {
+      if (before !== undefined) return before.has(item.id);
       if (firstSave) return !optIn.has(item.group);
       if (state === 'only-here') return false;
       return state !== 'changed' || !mayBeNewer(item.id);
