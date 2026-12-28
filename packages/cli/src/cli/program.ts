@@ -5,7 +5,13 @@ import type { OptionalPart } from '../agents/adapter.ts';
 import { formatSize } from '../ui/format-size.ts';
 import { CLI_VERSION } from '../version.ts';
 import type { CommandHandlers, CredentialOptions, ScopeFlags } from './commands.ts';
-import { parseAgentList, parseEnvValues, parseProjectName, parseUsername } from './flags.ts';
+import {
+  parseAgentList,
+  parseEnvValues,
+  parseItemNames,
+  parseProjectName,
+  parseUsername,
+} from './flags.ts';
 import {
   COMMAND_HELP,
   contentsHelp,
@@ -41,6 +47,8 @@ Examples:
   agentnomad push --agent claude-code --global      save the global Claude Code setup
   agentnomad pull --agent claude-code --project my-saas-app
                                                     restore a project into the current folder
+  agentnomad push --global --only skills/review     add or update one thing; the rest stays saved
+  agentnomad push --global --remove mcp/github      take one thing out of the saved copy
   agentnomad pull --global --merge --yes            restore without questions, merging files;
                                                     new hooks and commands are skipped
   agentnomad pull --global --yes --allow-commands   also accept new hooks, MCP servers and
@@ -103,6 +111,20 @@ function envValuesOption(command: 'push' | 'pull') {
   return new Option('--env-values <names|all|none>', FLAG_HELP.envValues[command]).argParser(
     parseEnvValues,
   );
+}
+
+/** The flags that already say what goes in, so `--only` and `--remove` cannot join them. */
+const contentFlags = (parts: readonly PartFlags[]) => [
+  'memory',
+  'envValues',
+  ...parts.map((part) => new Option(`--${part.id}`).attributeName()),
+];
+
+/** `--only`: single things to save or restore. */
+function onlyOption(command: 'push' | 'pull', parts: readonly PartFlags[]) {
+  return new Option('--only <names>', FLAG_HELP.only[command])
+    .argParser(parseItemNames)
+    .conflicts(contentFlags(parts));
 }
 
 /** `--username`, `--password-stdin`: register, login and account delete from a script. */
@@ -198,7 +220,13 @@ export function createProgram({ handlers, optionalParts, agents = [], output }: 
     .addOption(pushProject)
     .addOption(new Option('--memory', FLAG_HELP.memory))
     .addOption(new Option('--no-memory', FLAG_HELP.noMemory))
-    .addOption(envValuesOption('push'));
+    .addOption(envValuesOption('push'))
+    .addOption(onlyOption('push', parts))
+    .addOption(
+      new Option('--remove <names>', FLAG_HELP.remove)
+        .argParser(parseItemNames)
+        .conflicts(contentFlags(parts)),
+    );
   addPartOptions(push, parts, 'push');
   push
     .addOption(yesOption('push'))
@@ -214,6 +242,8 @@ export function createProgram({ handlers, optionalParts, agents = [], output }: 
       handlers.push({
         ...scope(options),
         yes: options.yes === true,
+        ...(options.only !== undefined && { only: options.only }),
+        ...(options.remove !== undefined && { remove: options.remove }),
         ...(options.memory !== undefined && { memory: options.memory }),
         ...(options.envValues !== undefined && { envValues: options.envValues }),
         ...partsOf(command, parts),
@@ -232,7 +262,8 @@ export function createProgram({ handlers, optionalParts, agents = [], output }: 
     .addOption(new Option('--overwrite', FLAG_HELP.overwrite).conflicts('skipExisting'))
     .addOption(new Option('--skip-existing', FLAG_HELP.skipExisting))
     .addOption(new Option('--allow-commands', FLAG_HELP.allowCommands))
-    .addOption(envValuesOption('pull'));
+    .addOption(envValuesOption('pull'))
+    .addOption(onlyOption('pull', parts));
   addPartOptions(pull, parts, 'pull');
   pull
     .addHelpText(
@@ -247,6 +278,7 @@ export function createProgram({ handlers, optionalParts, agents = [], output }: 
       handlers.pull({
         ...scope(options),
         yes: options.yes === true,
+        ...(options.only !== undefined && { only: options.only }),
         ...(options.allowCommands && { allowCommands: true }),
         ...(options.envValues !== undefined && { envValues: options.envValues }),
         ...partsOf(command, parts),
@@ -259,7 +291,8 @@ export function createProgram({ handlers, optionalParts, agents = [], output }: 
   program
     .command('list')
     .description(COMMAND_HELP.list)
-    .action(() => handlers.list());
+    .addOption(new Option('--items', FLAG_HELP.items))
+    .action((options) => handlers.list({ items: options.items === true }));
 
   program
     .command('agents')

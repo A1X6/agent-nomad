@@ -22,8 +22,10 @@ export class AnswerNeededError extends Error {
 export function createNoTerminalPrompter(): Prompter {
   const fail = (message: string) => Promise.reject(new AnswerNeededError(message));
   return {
+    interactive: false,
     select: (message) => fail(message),
     multiselect: (message) => fail(message),
+    groupMultiselect: (message) => fail(message),
     text: (message) => fail(message),
     password: (message) => fail(message),
     confirm: (message) => fail(message),

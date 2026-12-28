@@ -13,6 +13,12 @@ export interface MultiselectOptions<T extends string> {
   readonly initial?: readonly T[];
 }
 
+/** One group of a grouped checklist; ticking its label ticks everything in it. */
+export interface ChoiceGroup<T extends string> {
+  readonly label: string;
+  readonly choices: readonly Choice<T>[];
+}
+
 interface TextOptions {
   readonly placeholder?: string;
   /** Returns an error message, or `undefined` when the value is fine. */
@@ -30,10 +36,18 @@ interface PasswordOptions {
  * cancels (Ctrl+C), each method rejects instead of returning a value.
  */
 export interface Prompter {
+  /** `false`: there is no terminal, so every question fails; missing: questions can be asked. */
+  readonly interactive?: false;
   select<T extends string>(message: string, choices: readonly Choice<T>[]): Promise<T>;
   multiselect<T extends string>(
     message: string,
     choices: readonly Choice<T>[],
+    options?: MultiselectOptions<T>,
+  ): Promise<T[]>;
+  /** A checklist under group labels; the answer is the ticked choices of every group. */
+  groupMultiselect<T extends string>(
+    message: string,
+    groups: readonly ChoiceGroup<T>[],
     options?: MultiselectOptions<T>,
   ): Promise<T[]>;
   text(message: string, options?: TextOptions): Promise<string>;

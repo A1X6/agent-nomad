@@ -25,8 +25,8 @@ function answerFlags(parts: readonly PartFlags[]): Readonly<Record<string, strin
   return {
     register: 'Use --username, --password-stdin and --yes.',
     login: 'Use --username and --password-stdin (and --yes to replace a login already here).',
-    push: `Use --agent, --global or --project <name>, --memory or --no-memory, --env-values <names|all|none>, ${partFlags}and --yes.`,
-    pull: `Use --agent, --global or --project <name>, --merge, --overwrite or --skip-existing, --allow-commands, --env-values <names|all|none>, ${partFlags}and --yes.`,
+    push: `Use --agent, --global or --project <name>, --only <names>, --remove <names>, --memory or --no-memory, --env-values <names|all|none>, ${partFlags}and --yes.`,
+    pull: `Use --agent, --global or --project <name>, --only <names>, --merge, --overwrite or --skip-existing, --allow-commands, --env-values <names|all|none>, ${partFlags}and --yes.`,
     delete: 'Use --agent, --global or --project <name>, and --yes.',
     'account delete': 'Use --username, --password-stdin and --yes.',
   };

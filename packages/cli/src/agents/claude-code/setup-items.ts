@@ -1,0 +1,487 @@
+import { hasUnsafeNumber } from '@agentnomad/core';
+
+import {
+  isJsonObject,
+  joinJsonParts,
+  JsonObjectSchema,
+  parseJsonWith,
+  strings,
+  valueOrNull,
+} from '../../system/json.ts';
+import type { CollectedFile, ItemGroup, SetupItem, SetupItems } from '../adapter.ts';
+import { foldedName } from '../shared/bundle-paths.ts';
+import { jsonFile } from '../shared/file-gathering.ts';
+import { ACCOUNT_PLUGINS_PART } from './account-plugins.ts';
+import { ACCOUNT_SKILLS_PART } from './account-skills.ts';
+import { CLAUDE_CODE_PATHS as DATA } from './claude-code-paths.data.ts';
+import { isImportDocument } from './claude-md-imports.ts';
+import {
+  ACCOUNT_PLUGINS_PREFIX,
+  ACCOUNT_SKILLS_PREFIX,
+  canRun,
+  CLAUDE_JSON_BUNDLE_PATH,
+  CLAUDE_JSON_MCP_KEY,
+  HOME_SCRIPTS_PREFIX,
+  LOCAL_MARKETPLACES_PREFIX,
+  PLUGIN_DATA_PREFIX,
+  PLUGIN_DIRS_PREFIX,
+  PLUGIN_STORE_PREFIX,
+  PLUGIN_VERSIONS_BUNDLE_PATH,
+  PLUGINS_BUNDLE_PATH,
+  PROGRAMS_BUNDLE_PATH,
+  TOOL_SETTINGS_BUNDLE_PATHS,
+} from './global-paths.ts';
+import { PLUGIN_DATA_PART } from './plugin-data.ts';
+import {
+  AUTO_MEMORY_BUNDLE_PREFIX,
+  CLAUDE_JSON_PROJECT_BUNDLE_PATH,
+  PROJECT_SETTINGS_FILES,
+} from './project-paths.ts';
+import { SKILLS_DIR_MARKETPLACE, skillsPluginFolders } from './skills-dir-plugins.ts';
+
+/*
+ * A Claude Code setup as single things the user can add, update or remove on their own: which
+ * thing each bundle file, or each part of a shared JSON file, belongs to. Pure rules on bundle
+ * paths and JSON. Parts that only work together stay one thing: the hooks and the status line
+ * with the scripts they run, a plugin with its on/off setting and its marketplace, and the `env`
+ * setting with the plugin folders it names.
+ */
+
+const GROUPS = {
+  basics: { id: 'basics', label: 'Basics' },
+  skills: { id: 'skills', label: 'Skills & agents' },
+  plugins: { id: 'plugins', label: 'Plugins & mods' },
+  look: { id: 'look', label: 'Look & style' },
+  tools: { id: 'tools', label: 'Tools (MCP servers)' },
+  private: { id: 'private', label: 'Private (memory, keys, plugin data)', optIn: true },
+} as const satisfies Record<string, ItemGroup>;
+
+type GroupId = keyof typeof GROUPS;
+
+/** The hooks, the status line and their scripts: one thing, as one without the other breaks. */
+const HOOKS_ITEM = 'hooks';
+
+/** Settings keys that go with the scripts they run. */
+const HOOK_SETTINGS: ReadonlySet<string> = new Set(['hooks', 'statusLine', 'subagentStatusLine']);
+
+/** Settings keys that hold one entry per plugin (`<name>@<marketplace>`). */
+const PLUGIN_SETTINGS: ReadonlySet<string> = new Set(['enabledPlugins', 'pluginConfigs']);
+/** The settings key that holds one entry per marketplace. */
+const MARKETPLACE_SETTING = 'extraKnownMarketplaces';
+
+const LOOK_SETTINGS: ReadonlySet<string> = new Set(DATA.lookSettings);
+
+/** Claude Code's own plugins, which the user only turns on or off. */
+const BUILT_IN_MARKETPLACE = 'builtin';
+
+/** `.mcp.json` approvals of a project, each a list of server names. */
+const APPROVAL_KEYS = ['enabledMcpjsonServers', 'disabledMcpjsonServers'] as const;
+
+/**
+ * The file as a JSON object, or `null` when it is none or holds a number JSON cannot keep: such
+ * a file is one thing, as taking a part of it would write the number back changed.
+ */
+function parsed(file: CollectedFile): Record<string, unknown> | null {
+  const value = valueOrNull(parseJsonWith(JsonObjectSchema, file.content));
+  return value === null || hasUnsafeNumber(value) ? null : value;
+}
+
+/** `foo.md` → `foo`; a folder's name stays. */
+const withoutExtension = (name: string) => name.replace(/\.(md|json|js|ts|mjs)$/i, '');
+
+/** Collects the parts of each thing, in the order first seen. */
+class ItemBuilder {
+  readonly #items = new Map<
+    string,
+    { group: GroupId; label: string; part?: string; files: CollectedFile[] }
+  >();
+
+  add(
+    id: string,
+    group: GroupId,
+    label: string,
+    file: CollectedFile,
+    options: { readonly part?: string; readonly relabel?: boolean } = {},
+  ): void {
+    const known = this.#items.get(id);
+    if (known === undefined) {
+      this.#items.set(id, {
+        group,
+        label,
+        files: [file],
+        ...(options.part !== undefined && { part: options.part }),
+      });
+      return;
+    }
+    if (options.relabel === true) known.label = label;
+    // Two parts of one file for the same thing (its on/off setting and its answers) are one.
+    const index = known.files.findIndex((entry) => entry.path === file.path);
+    const before = known.files[index];
+    if (before === undefined) known.files.push(file);
+    else known.files[index] = joinParts(before, file);
+  }
+
+  items(): SetupItem[] {
+    return [...this.#items].map(([id, item]) => ({
+      id,
+      ...item,
+      ...(id === HOOKS_ITEM && { osSpecific: true }),
+    }));
+  }
+}
+
+/** Two parts of one JSON file put together; a file that is no JSON object stays as it is. */
+function joinParts(a: CollectedFile, b: CollectedFile): CollectedFile {
+  const [first, second] = [parsed(a), parsed(b)];
+  if (first === null || second === null) return a;
+  return { ...a, content: jsonFile(a.path, joinJsonParts(first, second)).content };
+}
+
+/** A part of the JSON file `whole`: an object with only these entries. */
+const partOf = (whole: CollectedFile, value: Record<string, unknown>): CollectedFile => ({
+  ...whole,
+  content: jsonFile(whole.path, value).content,
+});
+
+const marketplaceOf = (pluginId: string) => pluginId.split('@')[1] ?? '';
+
+/** What the plugin rules need of the whole setup. */
+interface PluginContext {
+  /** Marketplaces saved with their files: each is one thing with all its plugins. */
+  readonly local: ReadonlySet<string>;
+  /** Plugin ids named anywhere in the setup, to find a marketplace's plugins. */
+  readonly ids: ReadonlySet<string>;
+  /** The ones pull installs again; of any other id only its settings are saved. */
+  readonly installed: ReadonlySet<string>;
+}
+
+/** The thing a plugin belongs to: itself, its local marketplace, or Claude Code's own ones. */
+function pluginThing(id: string, context: PluginContext): { id: string; label: string } {
+  const marketplace = marketplaceOf(id);
+  if (marketplace === BUILT_IN_MARKETPLACE) {
+    return { id: 'plugins/builtin', label: "Claude Code's own plugins (on or off)" };
+  }
+  // A plugin or mod in `skills/` is one thing with its folder there.
+  if (marketplace === SKILLS_DIR_MARKETPLACE) {
+    const name = id.split('@')[0] ?? id;
+    return { id: `skills/${name}`, label: `${name} (plugin)` };
+  }
+  if (context.local.has(marketplace)) return marketplaceThing(marketplace);
+  return { id: `plugins/${id}`, label: context.installed.has(id) ? id : `${id} (its settings)` };
+}
+
+const marketplaceThing = (name: string) => ({
+  id: `marketplaces/${name}`,
+  label: `${name} (marketplace)`,
+});
+
+/** The things a marketplace goes with: each of its plugins, or itself when it has none. */
+function marketplaceThings(name: string, context: PluginContext) {
+  const things = [...context.ids]
+    .filter((id) => marketplaceOf(id) === name)
+    .map((id) => pluginThing(id, context));
+  return things.length === 0 ? [marketplaceThing(name)] : things;
+}
+
+/** `entry` of a saved plugin list, by its `id` or `what`. */
+const entryName = (entry: unknown, key: string): string | null =>
+  isJsonObject(entry) && typeof entry[key] === 'string' ? entry[key] : null;
+
+const listIn = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+/** Every plugin id the setup names: its settings, its plugin list and its versions. */
+function pluginContext(files: readonly CollectedFile[]): PluginContext {
+  const ids = new Set<string>();
+  const installed = new Set<string>();
+  for (const file of files) {
+    if (file.path === PLUGINS_BUNDLE_PATH) {
+      const saved = parsed(file);
+      for (const entry of listIn(saved?.['plugins'])) installed.add(entryName(entry, 'id') ?? '');
+      for (const id of installed) ids.add(id);
+      for (const entry of listIn(saved?.['skipped'])) ids.add(entryName(entry, 'what') ?? '');
+    } else if (isSettingsFile(file.path)) {
+      const settings = parsed(file);
+      for (const key of PLUGIN_SETTINGS) {
+        const byId = settings?.[key];
+        if (isJsonObject(byId)) for (const id of Object.keys(byId)) ids.add(id);
+      }
+    }
+  }
+  ids.delete('');
+  const local = files
+    .filter((file) => file.path.startsWith(LOCAL_MARKETPLACES_PREFIX))
+    .map((file) => file.path.slice(LOCAL_MARKETPLACES_PREFIX.length).replace(/\.json$/, ''));
+  return { ids, installed, local: new Set(local) };
+}
+
+const isSettingsFile = (path: string) =>
+  path === 'settings.json' || PROJECT_SETTINGS_FILES.includes(path);
+
+/** `settings` for the shared file, `settings.local` for a project's personal one. */
+const settingsName = (path: string) =>
+  path.endsWith('settings.local.json') ? 'settings.local' : 'settings';
+
+/** Each key of a settings file is a thing of its own, except the ones that belong together. */
+function splitSettings(file: CollectedFile, context: PluginContext, to: ItemBuilder): void {
+  const settings = parsed(file);
+  const name = settingsName(file.path);
+  const personal = name === 'settings.local' ? ' (settings.local.json)' : '';
+  if (settings === null || Object.keys(settings).length === 0) {
+    to.add(`${name}/file`, 'basics', `${file.path} (as it is)`, file);
+    return;
+  }
+  for (const [key, value] of Object.entries(settings)) {
+    const part = (inner: unknown) => partOf(file, { [key]: inner });
+    if (HOOK_SETTINGS.has(key)) addHooks(part(value), to);
+    else if (PLUGIN_SETTINGS.has(key) && isJsonObject(value) && Object.keys(value).length > 0) {
+      for (const [id, setting] of Object.entries(value)) {
+        const thing = pluginThing(id, context);
+        to.add(thing.id, 'plugins', thing.label, part({ [id]: setting }));
+      }
+    } else if (
+      key === MARKETPLACE_SETTING &&
+      isJsonObject(value) &&
+      Object.keys(value).length > 0
+    ) {
+      for (const [marketplace, setting] of Object.entries(value)) {
+        for (const thing of marketplaceThings(marketplace, context))
+          to.add(thing.id, 'plugins', thing.label, part({ [marketplace]: setting }));
+      }
+    } else {
+      to.add(
+        `${name}/${key}`,
+        LOOK_SETTINGS.has(key) ? 'look' : 'basics',
+        `${key}${personal}`,
+        part(value),
+      );
+    }
+  }
+}
+
+/** The hooks and the status line of every settings file, with the scripts they run. */
+const addHooks = (file: CollectedFile, to: ItemBuilder) => {
+  to.add(HOOKS_ITEM, 'basics', 'Hooks and status line, with their scripts', file);
+};
+
+/** `.agentnomad/plugins.json` and the versions: each plugin with its marketplace. */
+function splitPluginList(file: CollectedFile, context: PluginContext, to: ItemBuilder): void {
+  const saved = parsed(file);
+  if (saved === null) {
+    to.add('plugins/list', 'plugins', 'Plugin list', file);
+    return;
+  }
+  const versions = file.path === PLUGIN_VERSIONS_BUNDLE_PATH;
+  const empty = versions ? { plugins: [] } : { marketplaces: [], plugins: [], skipped: [] };
+  const marketplaces = listIn(saved['marketplaces']);
+  const add = (id: string | null, list: string, entry: unknown) => {
+    const thing =
+      id === null ? { id: 'plugins/list', label: 'Plugin list' } : pluginThing(id, context);
+    const from =
+      id === null || list !== 'plugins' || versions
+        ? []
+        : marketplaces.filter((each) => entryName(each, 'name') === marketplaceOf(id));
+    to.add(
+      thing.id,
+      'plugins',
+      thing.label,
+      partOf(file, {
+        ...empty,
+        [list]: [entry],
+        ...(from.length > 0 && { marketplaces: from }),
+      }),
+    );
+  };
+  for (const entry of listIn(saved['plugins'])) add(entryName(entry, 'id'), 'plugins', entry);
+  for (const entry of listIn(saved['skipped'])) add(entryName(entry, 'what'), 'skipped', entry);
+  // A marketplace none of the listed plugins comes from.
+  const used = new Set(
+    listIn(saved['plugins']).map((entry) => marketplaceOf(entryName(entry, 'id') ?? '')),
+  );
+  for (const entry of marketplaces) {
+    const name = entryName(entry, 'name');
+    if (name !== null && used.has(name)) continue;
+    for (const thing of name === null
+      ? [{ id: 'plugins/list', label: 'Plugin list' }]
+      : marketplaceThings(name, context))
+      to.add(thing.id, 'plugins', thing.label, partOf(file, { ...empty, marketplaces: [entry] }));
+  }
+}
+
+/** Each MCP server is a thing; what else the file holds stays with its other keys. */
+function splitServers(
+  file: CollectedFile,
+  prefix: string,
+  suffix: string,
+  to: ItemBuilder,
+  other: (key: string, value: unknown) => void,
+): void {
+  for (const [key, value] of Object.entries(parsed(file) ?? {})) {
+    if (key === CLAUDE_JSON_MCP_KEY && isJsonObject(value) && Object.keys(value).length > 0) {
+      for (const [server, config] of Object.entries(value))
+        to.add(
+          `${prefix}/${server}`,
+          'tools',
+          `${server}${suffix}`,
+          partOf(file, { [key]: { [server]: config } }),
+        );
+    } else other(key, value);
+  }
+}
+
+/** The files that hold a part of several things; `false`: not one of them. */
+function splitSharedFile(file: CollectedFile, context: PluginContext, to: ItemBuilder): boolean {
+  if (isSettingsFile(file.path)) splitSettings(file, context, to);
+  else if (file.path === PLUGINS_BUNDLE_PATH || file.path === PLUGIN_VERSIONS_BUNDLE_PATH)
+    splitPluginList(file, context, to);
+  else if (file.path === '.mcp.json' && Object.keys(parsed(file) ?? {}).length > 0)
+    splitServers(file, 'mcp', '', to, (key, value) => {
+      to.add('mcp-file', 'tools', '.mcp.json (its other keys)', partOf(file, { [key]: value }));
+    });
+  else if (file.path === CLAUDE_JSON_BUNDLE_PATH && parsed(file) !== null)
+    splitServers(file, 'mcp', '', to, (key, value) => {
+      to.add(`settings/${key}`, 'basics', key, partOf(file, { [key]: value }));
+    });
+  else if (file.path === CLAUDE_JSON_PROJECT_BUNDLE_PATH && parsed(file) !== null)
+    splitServers(file, 'mcp-local', ' (only you)', to, (key, value) => {
+      const approval = APPROVAL_KEYS.some((name) => name === key);
+      for (const server of approval ? strings(value) : [])
+        to.add(`mcp/${server}`, 'tools', server, partOf(file, { [key]: [server] }));
+      if (!approval)
+        to.add('mcp-file', 'tools', 'Other MCP choices', partOf(file, { [key]: value }));
+    });
+  else return false;
+  return true;
+}
+
+/** Folders whose every entry (`skills/review/`, `agents/tester.md`) is one thing. */
+const ENTRY_FOLDERS: Readonly<Record<string, { group: GroupId; what: string }>> = {
+  skills: { group: 'skills', what: '' },
+  agents: { group: 'skills', what: ' (agent)' },
+  commands: { group: 'skills', what: ' (command)' },
+  workflows: { group: 'skills', what: ' (workflow)' },
+  rules: { group: 'basics', what: ' (rule)' },
+  themes: { group: 'look', what: ' (theme)' },
+  'output-styles': { group: 'look', what: ' (output style)' },
+};
+
+/** Single files with a plain name in the list. */
+const SINGLE_FILES: Readonly<Record<string, string>> = {
+  'keybindings.json': 'Keyboard shortcuts',
+  'loop.md': '/loop prompt',
+};
+
+/** The instruction files; anything they import is listed on its own. */
+const INSTRUCTIONS: ReadonlySet<string> = new Set([
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  'AGENTS.md',
+  '.claude/CLAUDE.md',
+]);
+
+/** The first part of `path` after `prefix`: `skills/a/b.md` after `skills/` → `a`. */
+const entryAfter = (path: string, prefix: string) => path.slice(prefix.length).split('/')[0] ?? '';
+
+/** The thing a file that belongs to one thing goes to. */
+function addWholeFile(
+  file: CollectedFile,
+  plugins: ReadonlyMap<string, boolean>,
+  to: ItemBuilder,
+): void {
+  const { path } = file;
+  // A project keeps in `.claude/` what a global setup has in its base folder.
+  const inside = path.startsWith('.claude/') ? path.slice('.claude/'.length) : path;
+  const folder = inside.split('/')[0] ?? '';
+  const entry = inside.includes('/') ? ENTRY_FOLDERS[folder] : undefined;
+
+  if (path.startsWith(PLUGIN_DIRS_PREFIX)) {
+    to.add('settings/env', 'basics', 'env, with the plugin folders it names', file, {
+      relabel: true,
+    });
+  } else if (path.startsWith(LOCAL_MARKETPLACES_PREFIX)) {
+    const thing = marketplaceThing(
+      path.slice(LOCAL_MARKETPLACES_PREFIX.length).replace(/\.json$/, ''),
+    );
+    to.add(thing.id, 'plugins', thing.label, file);
+  } else if (path.startsWith(ACCOUNT_SKILLS_PREFIX)) {
+    const name = entryAfter(path, ACCOUNT_SKILLS_PREFIX);
+    to.add(`account-skills/${name}`, 'skills', `${name} (from claude.ai)`, file, {
+      part: ACCOUNT_SKILLS_PART,
+    });
+  } else if (path.startsWith(ACCOUNT_PLUGINS_PREFIX)) {
+    const name = entryAfter(path, ACCOUNT_PLUGINS_PREFIX).replace(/\.json$/, '');
+    to.add(`account-plugins/${name}`, 'plugins', `${name} (from claude.ai)`, file, {
+      part: ACCOUNT_PLUGINS_PART,
+    });
+  } else if (path.startsWith(PLUGIN_DATA_PREFIX) || path.startsWith(PLUGIN_STORE_PREFIX)) {
+    const store = path.startsWith(PLUGIN_STORE_PREFIX);
+    const name = entryAfter(path, store ? PLUGIN_STORE_PREFIX : PLUGIN_DATA_PREFIX);
+    to.add(
+      `${store ? 'plugin-store' : 'plugin-data'}/${name}`,
+      'private',
+      store ? `Saved choices of ${name.replace(/-[0-9a-f]+\.json$/, '')}` : `Data of ${name}`,
+      file,
+      { part: PLUGIN_DATA_PART },
+    );
+  } else if (path.startsWith(`${AUTO_MEMORY_BUNDLE_PREFIX}/`)) {
+    // Global: one folder per project; a project: its notes, all in one.
+    const rest = path.slice(AUTO_MEMORY_BUNDLE_PREFIX.length + 1);
+    const project = rest.includes('/') ? entryAfter(rest, '') : null;
+    if (project === null) to.add('memory/auto', 'private', 'Memory (auto)', file);
+    else to.add(`memory/auto/${project}`, 'private', `Memory of ${project}`, file);
+  } else if (folder === 'agent-memory') {
+    const agent = entryAfter(inside, 'agent-memory/');
+    to.add(`memory/agent/${agent}`, 'private', `Memory of the ${agent} agent`, file);
+  } else if (entry !== undefined) {
+    const name = entryAfter(inside, `${folder}/`);
+    const plugin = folder === 'skills' ? plugins.get(foldedName(name)) : undefined;
+    const what = plugin === undefined ? entry.what : plugin ? ' (mod)' : ' (plugin)';
+    to.add(
+      `${folder}/${name}`,
+      plugin === undefined ? entry.group : 'plugins',
+      `${withoutExtension(name)}${what}`,
+      file,
+      { relabel: true },
+    );
+  } else if (INSTRUCTIONS.has(path)) {
+    to.add(`instructions/${path}`, 'basics', `${path} (instructions)`, file);
+  } else if (SINGLE_FILES[inside] !== undefined) {
+    to.add(inside, 'basics', SINGLE_FILES[inside], file);
+  } else if (
+    folder === 'hooks' ||
+    path === PROGRAMS_BUNDLE_PATH ||
+    TOOL_SETTINGS_BUNDLE_PATHS.has(path) ||
+    canRun(file)
+  ) {
+    addHooks(file, to);
+  } else if (isImportDocument(path)) {
+    to.add('instructions/imports', 'basics', 'Files your instructions import', file);
+  } else if (path.startsWith(HOME_SCRIPTS_PREFIX)) {
+    addHooks(file, to);
+  } else {
+    // Anything these rules do not know, e.g. saved by a newer agentnomad: listed by its path.
+    to.add(`files/${path}`, 'basics', path, file);
+  }
+}
+
+/** How a Claude Code setup splits into things; every file goes to at least one. */
+export const CLAUDE_CODE_ITEMS: SetupItems = {
+  groups: Object.values(GROUPS),
+  split(files) {
+    const to = new ItemBuilder();
+    const context = pluginContext(files);
+    const plugins = new Map(
+      skillsPluginFolders(files).map((folder) => [foldedName(folder.name), folder.mod]),
+    );
+    for (const file of files) {
+      if (!splitSharedFile(file, context, to)) addWholeFile(file, plugins, to);
+    }
+    // A list with no entries at all still belongs to the setup.
+    const split = to.items();
+    const covered = new Set(split.flatMap((item) => item.files.map((file) => file.path)));
+    for (const file of files) {
+      if (!covered.has(file.path)) to.add(`files/${file.path}`, 'basics', file.path, file);
+    }
+    const label = ({ label: name }: SetupItem) => name.toLowerCase();
+    return to.items().sort((a, b) => (label(a) < label(b) ? -1 : label(a) > label(b) ? 1 : 0));
+  },
+};

@@ -16,9 +16,12 @@ export function countingPrompter(prompter: Prompter): {
   };
   return {
     prompter: {
+      ...(prompter.interactive === false && { interactive: false as const }),
       select: (message, choices) => count(() => prompter.select(message, choices)),
       multiselect: (message, choices, options) =>
         count(() => prompter.multiselect(message, choices, options)),
+      groupMultiselect: (message, groups, options) =>
+        count(() => prompter.groupMultiselect(message, groups, options)),
       text: (message, options) => count(() => prompter.text(message, options)),
       password: (message, options) => count(() => prompter.password(message, options)),
       confirm: (message, initial) => count(() => prompter.confirm(message, initial)),

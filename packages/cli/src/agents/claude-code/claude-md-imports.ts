@@ -45,6 +45,10 @@ const IMPORT_DOCUMENT_EXTENSIONS: ReadonlySet<string> = new Set([
   '.patch',
 ]);
 
+/** Whether push takes a file with this name when a memory file imports it. */
+export const isImportDocument = (path: string): boolean =>
+  IMPORT_DOCUMENT_EXTENSIONS.has(extensionOf(path));
+
 /** The memory files of a setup whose imports Claude Code follows, by bundle path. */
 export interface MemoryFileNames {
   /** The memory files by name. */
@@ -235,7 +239,7 @@ export interface GlobalImportContext extends ImportPathContext {
  */
 export function globalImportPlace(nativePath: string, context: GlobalImportContext): ImportPlace {
   const path = pathsOf(context.platform);
-  if (!IMPORT_DOCUMENT_EXTENSIONS.has(extensionOf(nativePath))) return refused(NOT_A_DOCUMENT);
+  if (!isImportDocument(nativePath)) return refused(NOT_A_DOCUMENT);
   const inBase = bundlePathInside(path, context.baseDir, nativePath);
   if (inBase !== null) {
     const refusedHere = [RESERVED_DIR, ...GLOBAL_REFUSED].some((entry) => under(inBase, entry));
@@ -257,7 +261,7 @@ export interface ProjectImportContext {
 /** Where a file a project memory file imports goes: at its path in the project, if inside. */
 export function projectImportPlace(nativePath: string, context: ProjectImportContext): ImportPlace {
   const path = pathsOf(context.platform);
-  if (!IMPORT_DOCUMENT_EXTENSIONS.has(extensionOf(nativePath))) return refused(NOT_A_DOCUMENT);
+  if (!isImportDocument(nativePath)) return refused(NOT_A_DOCUMENT);
   const inProject = bundlePathInside(path, context.projectDir, nativePath);
   if (inProject === null) return refused('it is outside the project');
   return PROJECT_NEVER_SYNCED.some((entry) => under(inProject, entry))

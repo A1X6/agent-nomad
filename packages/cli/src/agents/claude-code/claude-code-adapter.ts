@@ -67,6 +67,7 @@ import {
   skillsPluginFolders,
   skillsPluginsNote,
 } from './skills-dir-plugins.ts';
+import { CLAUDE_CODE_ITEMS } from './setup-items.ts';
 import { findUnknownEntries } from './unknown-files.ts';
 
 export interface ClaudeCodeAdapterOptions {
@@ -276,6 +277,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
     restorer,
     envReferences: CLAUDE_ENV_REFERENCES,
     optionalParts: [accountSkills, accountPlugins, pluginData],
+    items: CLAUDE_CODE_ITEMS,
     contents: CLAUDE_CODE_CONTENTS,
     inspector: {
       unknownEntries: (target) =>

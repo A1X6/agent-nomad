@@ -121,7 +121,7 @@ export async function listSavedSetups(
  * it was listed under (encryption binds them, and the contents are checked too).
  */
 export async function downloadSetup(
-  setup: SavedSetup,
+  setup: Pick<SavedSetup, 'agent' | 'scopeKey' | 'projectName'>,
   deps: { api: ApiClient; crypto: CryptoService; codec: BundleCodec; dataKey: Uint8Array },
 ): Promise<{ bundle: Bundle; revision: number }> {
   const what = setupLabel(null, setup.projectName);

@@ -21,6 +21,8 @@ Everything in v1 is built and tested on macOS, Linux and Windows:
 - Plugins reinstalled with Claude Code's own commands; missing npm programs offered.
 - Opt-in memory (subagent and auto memory) and opt-in environment variable values.
 - Encrypted on the PC; the server never sees contents, project names or keys.
+- The whole setup or single things of it (a skill, an MCP server, a plugin, a setting), added,
+  updated, removed or restored on their own.
 - Paths rewritten per PC and OS; merge, overwrite (with backup) or skip for existing files.
 - Everything that runs programs is shown before it is written.
 - Fully scriptable (`--yes`, `--password-stdin`, `--allow-commands`), with exit codes for CI.
@@ -146,7 +148,6 @@ Ideas outside the v1 scope, in no fixed order:
 
 - **Change password** (fast by design: only the data key is re-wrapped).
 - **Version history:** restore an earlier revision of a setup.
-- **Selective sync:** choose single skills, commands or MCP servers.
 - **Team sharing:** share a project setup with teammates (needs shared keys).
 - **Web dashboard** to see saved setups and sessions (never their contents).
 - **Background sync:** push or pull automatically when a setup changes.
