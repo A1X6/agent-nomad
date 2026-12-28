@@ -38,3 +38,43 @@ export function parseJsonWith<S extends z.ZodType>(
 /** The value of a {@link JsonResult}, or `null` when it could not be read. */
 export const valueOrNull = <T>(result: JsonResult<T>): T | null =>
   'value' in result ? result.value : null;
+
+/** JSON with every object's keys sorted, so two values with the same keys compare equal. */
+export const canonicalJson = (value: unknown): string =>
+  JSON.stringify(value, (_key, inner: unknown) =>
+    isJsonObject(inner)
+      ? Object.fromEntries(Object.entries(inner).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : inner,
+  );
+
+/** What names one entry of a JSON list: its `id` (with its `scope`) or its `name`, else all of it. */
+function entryKey(entry: unknown): string {
+  if (isJsonObject(entry)) {
+    if (typeof entry['id'] === 'string') return canonicalJson(['id', entry['id'], entry['scope']]);
+    if (typeof entry['name'] === 'string') return canonicalJson(['name', entry['name']]);
+  }
+  return canonicalJson(entry);
+}
+
+/**
+ * Two parts of one JSON file put together: objects key by key, lists entry by entry. Where
+ * both have the same key or entry, `first` wins.
+ */
+export function joinJsonParts(first: unknown, second: unknown): unknown {
+  if (isJsonObject(first) && isJsonObject(second)) {
+    // A Map keeps a key named "__proto__" plain data.
+    const joined = new Map(Object.entries(first));
+    for (const [key, value] of Object.entries(second)) {
+      joined.set(key, joined.has(key) ? joinJsonParts(joined.get(key), value) : value);
+    }
+    return Object.fromEntries(joined);
+  }
+  if (Array.isArray(first) && Array.isArray(second)) {
+    const known = new Set(first.map(entryKey));
+    return [
+      ...(first as unknown[]),
+      ...(second as unknown[]).filter((entry) => !known.has(entryKey(entry))),
+    ];
+  }
+  return first;
+}

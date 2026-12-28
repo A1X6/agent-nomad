@@ -8,6 +8,9 @@ describe('no-terminal prompter', () => {
     const questions = [
       prompter.select('Which project?', [{ value: 'a', label: 'a' }]),
       prompter.multiselect('Which agents?', [{ value: 'a', label: 'a' }]),
+      prompter.groupMultiselect('Which things?', [
+        { label: 'Skills', choices: [{ value: 'a', label: 'a' }] },
+      ]),
       prompter.text('Username'),
       prompter.password('Password'),
       prompter.confirm('Allow them?', true),

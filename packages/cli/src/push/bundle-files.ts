@@ -19,6 +19,17 @@ function asText(content: Uint8Array): string | null {
 export const localPathResolver = (platform: NodeJS.Platform, homedir: string): PathResolver =>
   createPathResolver({ os: sourceOsOf(platform), homeDir: homedir });
 
+/** Bundle entries as files with their content as it is: `{{HOME}}` stays (the portable form). */
+export const rawFiles = (files: readonly BundleFile[]): CollectedFile[] =>
+  files.map((file) => ({
+    path: file.path,
+    executable: file.executable,
+    content:
+      file.encoding === 'utf8'
+        ? new TextEncoder().encode(file.content)
+        : new Uint8Array(Buffer.from(file.content, 'base64')),
+  }));
+
 /**
  * Collected files as bundle entries (T33). Text files go in as UTF-8 with this PC's home
  * folder replaced by `{{HOME}}`, so paths work on any PC (T10); everything else as base64,
@@ -26,7 +37,7 @@ export const localPathResolver = (platform: NodeJS.Platform, homedir: string): P
  */
 export function toBundleFiles(
   files: readonly CollectedFile[],
-  resolver: PathResolver,
+  resolver: Pick<PathResolver, 'toPortableText'>,
 ): BundleFile[] {
   return files.map((file) => {
     const text = asText(file.content);

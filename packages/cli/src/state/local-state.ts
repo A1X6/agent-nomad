@@ -10,6 +10,12 @@ import { pathKey } from '../system/paths.ts';
 const PARTIAL = '#partial';
 
 /**
+ * Between a setup's key and the id of a thing this PC left out of its last pull. The whole key
+ * ends with `#partial` too, so older versions, which skip those, never list it as a setup.
+ */
+const LEFT_OUT = '#left-out:';
+
+/**
  * Key in the projects map that names the account the revisions belong to (T56). Kept in that
  * map so older versions, which refuse unknown keys, still read the file; it never matches a
  * project folder, which is always an absolute path.
@@ -80,8 +86,14 @@ export interface LocalState {
     agent: string,
     scopeKey: string,
     revision: number,
-    options?: { partial?: boolean },
+    options?: {
+      partial?: boolean;
+      /** Ids of things whose saved copy this PC does not follow; replaces the ones noted before. */
+      leftOut?: readonly string[];
+    },
   ): Promise<void>;
+  /** The things this PC left out of its last pull, so a push keeps their saved copies. */
+  leftOutOf(agent: string, scopeKey: string): Promise<readonly string[]>;
   /** Whether this PC's last pull of the setup did not restore everything (T46, BUG-05). */
   isPartial(agent: string, scopeKey: string): Promise<boolean>;
   /** Every revision this PC knows, by `<agent>/<scopeKey>` (T35 status). */
@@ -161,11 +173,19 @@ export function createLocalState(options: LocalStateOptions): LocalState {
       const key = `${agent}/${scopeKey}`;
       await update((state) => {
         state.revisions = Object.fromEntries(
-          Object.entries(state.revisions).filter(([name]) => name !== `${key}${PARTIAL}`),
+          Object.entries(state.revisions).filter(([name]) => !name.startsWith(`${key}#`)),
         );
         state.revisions[key] = revision;
         if (setOptions.partial === true) state.revisions[`${key}${PARTIAL}`] = 1;
+        for (const id of setOptions.leftOut ?? [])
+          state.revisions[`${key}${LEFT_OUT}${id}${PARTIAL}`] = 1;
       });
+    },
+    async leftOutOf(agent, scopeKey) {
+      const start = `${agent}/${scopeKey}${LEFT_OUT}`;
+      return Object.keys((await server())?.revisions ?? {})
+        .filter((name) => name.startsWith(start) && name.endsWith(PARTIAL))
+        .map((name) => name.slice(start.length, -PARTIAL.length));
     },
     async isPartial(agent, scopeKey) {
       return (await server())?.revisions[`${agent}/${scopeKey}${PARTIAL}`] !== undefined;
@@ -187,7 +207,7 @@ export function createLocalState(options: LocalStateOptions): LocalState {
       await update((state) => {
         state.revisions = Object.fromEntries(
           Object.entries(state.revisions).filter(
-            ([name]) => name !== key && name !== `${key}${PARTIAL}`,
+            ([name]) => name !== key && !name.startsWith(`${key}#`),
           ),
         );
       });

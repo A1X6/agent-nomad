@@ -199,7 +199,7 @@ describe('help and version', () => {
 
 describe('routing and flags', () => {
   it('routes each simple command to its handler', async () => {
-    for (const command of ['logout', 'list', 'agents', 'env']) {
+    for (const command of ['logout', 'agents', 'env']) {
       const { code, calls } = await run([command]);
       expect(code).toBe(EXIT.ok);
       expect(calls).toEqual([{ command }]);
@@ -237,6 +237,36 @@ describe('routing and flags', () => {
   ])('passes %s --env-values %s as the values to use (T115)', async (command, value, envValues) => {
     const { calls } = await run([command, '--global', '--env-values', value]);
     expect(calls).toEqual([{ command, options: { global: true, yes: false, envValues } }]);
+  });
+
+  it.each([
+    [
+      ['push', '--global', '--only', 'skills/review, mcp/db,skills/review'],
+      { only: ['skills/review', 'mcp/db'] },
+    ],
+    [['push', '--global', '--remove', 'look'], { remove: ['look'] }],
+    [['pull', '--global', '--only', 'skills'], { only: ['skills'] }],
+  ])('passes the single things of %j', async (args, named) => {
+    const { calls } = await run(args);
+    expect(calls).toEqual([{ command: args[0], options: { global: true, yes: false, ...named } }]);
+  });
+
+  it.each([
+    ['push', '--only', 'skills', '--no-memory'],
+    ['push', '--remove', 'skills', '--env-values', 'none'],
+    ['pull', '--only', 'skills', '--no-account-skills'],
+    ['push', '--only', ' , '],
+  ])('refuses %s %s %j %s: the names already say what goes in', async (...args) => {
+    const { code, calls } = await run(args);
+    expect(code).toBe(EXIT.failed);
+    expect(calls).toEqual([]);
+  });
+
+  it('passes --items to list', async () => {
+    expect((await run(['list'])).calls).toEqual([{ command: 'list', options: { items: false } }]);
+    expect((await run(['list', '--items'])).calls).toEqual([
+      { command: 'list', options: { items: true } },
+    ]);
   });
 
   it('passes --skip-existing to pull as the conflict choice (T115)', async () => {
@@ -489,11 +519,11 @@ describe('outcomes', () => {
   it.each([
     [
       ['push'],
-      'Use --agent, --global or --project <name>, --memory or --no-memory, --env-values <names|all|none>, --account-skills or --no-account-skills, --account-plugins or --no-account-plugins, --plugin-data or --no-plugin-data, and --yes. See `agentnomad push --help`.',
+      'Use --agent, --global or --project <name>, --only <names>, --remove <names>, --memory or --no-memory, --env-values <names|all|none>, --account-skills or --no-account-skills, --account-plugins or --no-account-plugins, --plugin-data or --no-plugin-data, and --yes. See `agentnomad push --help`.',
     ],
     [
       ['pull', '--global'],
-      'Use --agent, --global or --project <name>, --merge, --overwrite or --skip-existing, --allow-commands, --env-values <names|all|none>, --account-skills or --no-account-skills, --account-plugins or --no-account-plugins, --plugin-data or --no-plugin-data, and --yes. See `agentnomad pull --help`.',
+      'Use --agent, --global or --project <name>, --only <names>, --merge, --overwrite or --skip-existing, --allow-commands, --env-values <names|all|none>, --account-skills or --no-account-skills, --account-plugins or --no-account-plugins, --plugin-data or --no-plugin-data, and --yes. See `agentnomad pull --help`.',
     ],
     [
       ['account', 'delete'],

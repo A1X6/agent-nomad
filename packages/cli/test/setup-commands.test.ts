@@ -1,5 +1,5 @@
 import { BUNDLE_FORMAT_VERSION, GLOBAL_SCOPE_KEY, type BundleSummary } from '@agentnomad/contracts';
-import { encryptProjectName, scopeKeyFor } from '@agentnomad/core';
+import { createGzipBundleCodec, encryptProjectName, scopeKeyFor } from '@agentnomad/core';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -100,6 +100,7 @@ function commands(
     secrets: () => Promise.resolve(secrets),
     api: () => server.api,
     crypto: () => Promise.resolve(crypto),
+    codec: createGzipBundleCodec(),
     localState: () => state,
     cwd: CWD,
     now: () => NOW,

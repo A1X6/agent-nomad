@@ -280,6 +280,24 @@ const RAW = {
    */
   claudeJsonProjectKeys: ['mcpServers', 'enabledMcpjsonServers', 'disabledMcpjsonServers'],
 
+  /**
+   * Settings keys about how Claude Code looks and talks, listed under "Look & style" when the
+   * user chooses single things. Any other key is listed under "Basics".
+   */
+  lookSettings: [
+    'theme',
+    'outputStyle',
+    'spinnerVerbs',
+    'spinnerTipsEnabled',
+    'spinnerTipsOverride',
+    'prefersReducedMotion',
+    'syntaxHighlightingDisabled',
+    'terminalProgressBarEnabled',
+    'tui',
+    'viewMode',
+    'maxProseWidth',
+  ],
+
   /** A hook argument is only taken as a script with one of these extensions. */
   scriptExtensions: [
     '.sh',
@@ -405,6 +423,7 @@ const PathsDataSchema = z.strictObject({
   ignoredCopyPatterns: z.array(Pattern),
   claudeJsonPreferenceKeys: names,
   claudeJsonProjectKeys: names,
+  lookSettings: names,
   scriptExtensions: z.array(z.string().regex(/^\.[a-z0-9]+$/)),
   autostartHomeDirs: names,
   toolConfigFiles: z.record(z.string(), names),
