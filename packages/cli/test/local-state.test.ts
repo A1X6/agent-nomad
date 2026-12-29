@@ -50,6 +50,36 @@ describe('the revisions this PC knows belong to one account (T56)', () => {
   });
 });
 
+describe('things this PC left out of its last pull', () => {
+  const KEY = ['claude-code', GLOBAL_SCOPE_KEY] as const;
+
+  it('are noted per setup, replaced by the next revision and never listed as setups', async () => {
+    await state.setRevision(...KEY, 3, { partial: true, leftOut: ['mcp/db', 'skills/a#partial'] });
+    expect(await state.leftOutOf(...KEY)).toEqual(['mcp/db', 'skills/a#partial']);
+    expect(await state.isPartial(...KEY)).toBe(true);
+    expect(await state.leftOutOf('claude-code', 'another')).toEqual([]);
+    expect(await state.knownRevisions()).toEqual({ [`claude-code/${GLOBAL_SCOPE_KEY}`]: 3 });
+
+    await state.setRevision(...KEY, 4);
+    expect(await state.leftOutOf(...KEY)).toEqual([]);
+    expect(await state.isPartial(...KEY)).toBe(false);
+  });
+
+  it('do not make a pull partial, and go when the setup is forgotten', async () => {
+    await state.setRevision(...KEY, 3, { leftOut: ['mcp/db'] });
+    expect(await state.isPartial(...KEY)).toBe(false);
+    await state.forgetRevision(...KEY);
+    expect(await state.leftOutOf(...KEY)).toEqual([]);
+  });
+
+  it('are skipped by an older agentnomad, which lists every key not ending in #partial', async () => {
+    await state.setRevision(...KEY, 3, { leftOut: ['mcp/db'] });
+    const text = await readText(join(dir, STATE_FILE));
+    const keys = [...text.matchAll(/"([^"]+)": \d+/g)].map((match) => match[1] ?? '');
+    expect(keys.filter((key) => key.includes('mcp/db') && !key.endsWith('#partial'))).toEqual([]);
+  });
+});
+
 describe('a local state file that cannot be read (BUG-06)', () => {
   it('stops with the reason instead of starting again from nothing', async () => {
     // A folder where the file should be: reading it fails with something other than ENOENT.

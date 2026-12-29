@@ -40,8 +40,6 @@ export const CLAUDE_CODE_CONTENTS: AgentContents = {
   projectAlso: ['its local MCP servers', '.mcp.json approvals'],
   globalNever: [
     'credentials',
-    'history',
-    'transcripts',
     'sessions',
     'caches',
     'backups',
@@ -52,5 +50,9 @@ export const CLAUDE_CODE_CONTENTS: AgentContents = {
     'your login, project trust, history and allowed tools, usage and onboarding state',
     'plugin caches',
   ],
+  picked: {
+    flag: '--only chats/<id>',
+    help: 'past chats and the prompts you typed, each one you pick ("Let me choose") or name; never with --yes',
+  },
   projectNever: ['your code', '.env', '.git', '.claude/agent-memory-local/', '.claude/worktrees/'],
 };

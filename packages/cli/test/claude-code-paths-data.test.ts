@@ -75,6 +75,13 @@ describe('paths data file', () => {
     expect(NEVER_SYNCED).toContain(name);
   });
 
+  it.each(['skills/.trash', 'child-logs', 'daemon.json', 'spares', 'cc-plugin-buddy'])(
+    'never syncs %s (Claude Code 2.1.358)',
+    (name) => {
+      expect(NEVER_SYNCED).toContain(name);
+    },
+  );
+
   it('syncs loop.md, the prompt a bare /loop runs, globally and in a project (T113)', () => {
     expect(CLAUDE_CODE_PATHS.global.files).toContain('loop.md');
     expect(CLAUDE_CODE_PATHS.project.claudeFiles).toContain('loop.md');

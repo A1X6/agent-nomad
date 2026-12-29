@@ -46,6 +46,19 @@ export function createClackPrompter(): Prompter {
       );
     },
 
+    async groupMultiselect(message, groups, options = {}) {
+      return unwrapAnswer(
+        await clack.groupMultiselect({
+          message: printable(message),
+          options: Object.fromEntries(
+            groups.map((group) => [printable(group.label), toOptions(group.choices)]),
+          ),
+          required: options.required ?? true,
+          ...(options.initial && { initialValues: [...options.initial] }),
+        }),
+      );
+    },
+
     async text(message, options = {}) {
       const { validate } = options;
       return unwrapAnswer(
@@ -119,7 +132,9 @@ export function createClackReporter(options: ClackReporterOptions = {}): Reporte
           spinner.start(printable(message));
         },
         stop: (message) => {
-          spinner.stop(message === undefined ? message : printable(message));
+          // Without words, `stop` would leave an empty line with a mark behind.
+          if (message === undefined) spinner.clear();
+          else spinner.stop(printable(message));
         },
       };
     },

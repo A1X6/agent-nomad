@@ -253,7 +253,7 @@ describe('the review of a plugin folder (T97)', () => {
     ]);
     const { validator } = await validatorFor(run);
     expect((await reviewPluginFolder(mod(), validator)).modules[0]?.risky).toEqual([
-      '$.tool.call (runs tools, Bash included)',
+      '$.tool.call (runs tools without asking, Bash included)',
       '$.command.run (runs commands)',
       '$.agent.spawn (runs subagents)',
       '$.mcp.connect (starts or calls MCP servers)',
@@ -274,6 +274,7 @@ describe('the review of a plugin folder (T97)', () => {
     const { validator } = await validatorFor(run);
     expect((await reviewPluginFolder(mod(), validator)).modules[0]?.risky).toEqual([
       'tool.check hook (decides tool permissions, can allow Bash)',
+      'tool.call{tool=Bash} hook (sees and can change every tool call)',
       'classic.PreToolUse hook (decides tool permissions, can allow Bash)',
       'tool.* hook (decides tool permissions, can allow Bash)',
     ]);
@@ -294,7 +295,7 @@ describe('the review of a plugin folder (T97)', () => {
     const review = await reviewPluginFolder(mod(), validator);
     expect(review.modules[0]?.calls).toEqual(['$.store.get', '$.tool.call (via run, again)']);
     expect(review.modules[0]?.risky).toEqual([
-      '$.tool.call (via run, again) (runs tools, Bash included)',
+      '$.tool.call (via run, again) (runs tools without asking, Bash included)',
     ]);
   });
 
@@ -308,22 +309,37 @@ describe('the review of a plugin folder (T97)', () => {
       return does === null ? [] : [`${name}: ${does}`];
     });
     expect(flagged).toEqual([
-      'tool.call: runs tools, Bash included',
+      'tool.call: runs tools without asking, Bash included',
       'agent.spawn: runs subagents',
       'prompt.submit: sends prompts',
       'command.run: runs commands',
       'config.set: changes settings',
       'session.send: sends prompts',
+      'session.load: switches, clears or rewinds the conversation',
       'model.complete: calls the model',
       'model.classify: calls the model',
       'model.fork: calls the model',
       'mcp.call: starts or calls MCP servers',
       'mcp.connect: starts or calls MCP servers',
+      'session.messages: reads your conversations',
       'session.authorize: uses your Claude login',
+      'agent.call: runs tools as a subagent, Bash included',
       'fs.write: writes files',
+      'fs.remove: writes files',
+      'fs.rename: writes files',
+      'fs.copy: writes files',
       'http.fetch: uses the network',
       'process.run: runs programs',
       'process.spawn: runs programs',
+      'process.hookEnv: runs programs',
+      'process.open: runs programs',
+      'process.send: runs programs',
+      'process.end: runs programs',
+      'process.read: runs programs',
+      'process.signal: runs programs',
+      'process.close: runs programs',
+      'settings.read: reads your settings, keys in them included',
+      'env.get: reads environment variables, keys included',
       'env.set: sets environment variables',
     ]);
   });
@@ -340,22 +356,54 @@ describe('the review of a plugin folder (T97)', () => {
     expect(flagged).toEqual([
       'classic.PreToolUse: decides tool permissions, can allow Bash',
       'classic.PermissionRequest: decides tool permissions, can allow Bash',
+      'tool.call: sees and can change every tool call',
       'tool.check: decides tool permissions, can allow Bash',
+      'tool.judge: decides tool permissions, can allow Bash',
+      'ui.key: sees the keys you press',
+      'prompt.submit: sees and can change your prompts',
+      'skill.prompt: can change what a skill tells Claude',
+      'session.append: can change what is kept of the conversation',
+      "http.fetch: sees and can change Claude Code's own requests",
+      'settings.read: can change your settings, permissions included',
     ]);
   });
 
-  it('shows the environment variables and state a module writes', async () => {
+  // As the 2.1.358 validator reports a mod that uses each of them.
+  it('says when a module may take Enter or the terminal, not when it runs in the sandbox', async () => {
+    const run = validatePassCalling(['$.process.run']);
+    const json = structuredClone(run.json) as { contents: { notes: string[] }[] };
+    json.contents[0]?.notes.push(
+      './register.ts gating hook without .catch: tool.check',
+      './register.ts spelled at $.command.register: zap',
+      './register.ts may take Enter in the prompt box',
+      './register.ts may use terminal on $.process',
+      './register.ts may use sandbox on $.process',
+    );
+    const { validator } = await validatorFor({ ...run, json });
+    const { modules } = await reviewPluginFolder(mod(), validator);
+    expect(modules.map((module) => module.risky)).toEqual([
+      [
+        '$.process.run (runs programs)',
+        'may take Enter in the prompt box',
+        'may hand your terminal to a program',
+      ],
+    ]);
+  });
+
+  it('shows the environment variables a module reads and writes, and the state it writes', async () => {
     const run = validatePassCalling(['$.env.set']);
     const json = structuredClone(run.json) as { contents: { notes: string[] }[] };
     json.contents[0]?.notes.push(
       './register.ts env writes: FOO, BAR',
-      './register.ts env reads: nothing',
+      './register.ts env reads: ANTHROPIC_API_KEY',
+      './register.ts state reads: nothing',
       './register.ts state writes: seen',
     );
     const t = await gate({ ...run, json }, {}, [false, false]);
     expect(t.lines[0]).toContain('      ./register.ts env writes: FOO, BAR');
     expect(t.lines[0]).toContain('      ./register.ts state writes: seen');
-    expect(t.lines[0]).not.toContain('env reads');
+    expect(t.lines[0]).toContain('      ./register.ts env reads: ANTHROPIC_API_KEY');
+    expect(t.lines[0]).not.toContain('state reads');
   });
 });
 
@@ -374,6 +422,7 @@ describe('plugin parts Claude Code starts programs from (SEC-02)', () => {
     ['monitors/monitors.json', pluginWith([collectedJson('monitors/monitors.json', [MONITOR])])],
     ['.lsp.json', pluginWith([collectedJson('.lsp.json', { go: LSP_SERVER })])],
     ['.mcp.json', pluginWith([collectedJson('.mcp.json', { mcpServers: { db: MCP_SERVER } })])],
+    ['bin/', pluginWith([collected('bin/git', '#!/bin/sh')])],
     ['hooks in plugin.json', pluginWith([], { hooks: STOP_HOOK })],
     ['mcpServers in plugin.json', pluginWith([], { mcpServers: { inline: MCP_SERVER } })],
     ['lspServers in plugin.json', pluginWith([], { lspServers: { go: LSP_SERVER } })],
@@ -398,6 +447,14 @@ describe('plugin parts Claude Code starts programs from (SEC-02)', () => {
       'MCP server db: node srv.js',
       'LSP server go: gopls serve',
       'monitor watch: bash watch.sh',
+    ]);
+  });
+
+  it("lists the commands bin/ adds for Claude's Bash, not files deeper in it", async () => {
+    const files = ['bin/npm', 'bin/git', 'bin/lib/x.js'].map((path) => collected(path, 'x'));
+    const { validator } = await validatorFor(validatePassNoHooks);
+    expect((await reviewPluginFolder(pluginWith(files), validator)).starts).toEqual([
+      "commands for Claude's Bash (bin/): git, npm",
     ]);
   });
 

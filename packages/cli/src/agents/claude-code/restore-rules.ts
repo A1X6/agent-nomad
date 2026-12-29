@@ -9,6 +9,7 @@ import { BundlePathSchema } from '@agentnomad/contracts';
 import { ENV_BUNDLE_PATH } from '../../env/env-section.ts';
 import { RESERVED_DIR } from '../adapter.ts';
 import { underFolder } from '../shared/bundle-paths.ts';
+import { isChatPath } from './chats.ts';
 import {
   ACCOUNT_PLUGINS_PREFIX,
   ACCOUNT_SKILLS_PREFIX,
@@ -138,6 +139,8 @@ export function globalDestination(
   if (GLOBAL_METADATA.has(path) || isLocalMarketplace(path) || isPluginDir(path)) {
     return { kind: 'metadata' };
   }
+  // Saved chats: pull's plan step puts each one where Claude Code looks for it.
+  if (isChatPath(path)) return { kind: 'metadata' };
   // Saved claude.ai skills (T42): written only by pull's follow-up, after asking.
   if (path.startsWith(ACCOUNT_SKILLS_PREFIX)) return { kind: 'metadata' };
   // Saved claude.ai plugins (T101): pull's plan step offers them as `skills/<name>/`.
@@ -180,6 +183,7 @@ export function projectDestination(
 ): RestoreDestination {
   if (!BundlePathSchema.safeParse(path).success) return refused('not a safe path');
   if (PROJECT_METADATA.has(path) || isLocalMarketplace(path)) return { kind: 'metadata' };
+  if (isChatPath(path)) return { kind: 'metadata' };
   // The project's local MCP servers and `.mcp.json` choices (T109), merged into its entry.
   if (path === CLAUDE_JSON_PROJECT_BUNDLE_PATH) return { kind: 'claude-json' };
   if (path.startsWith(`${AUTO_MEMORY_BUNDLE_PREFIX}/`)) {

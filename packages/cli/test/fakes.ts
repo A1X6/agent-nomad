@@ -16,11 +16,12 @@ import type { ExecutableLookupSystem } from '../src/agents/shared/detector-syste
 import type { ApiClient, BundleUpload } from '../src/api/api-client.ts';
 import { ApiError } from '../src/api/api-errors.ts';
 import { loadZxcvbnChecker, type PasswordChecker } from '../src/auth/password-policy.ts';
+import { ITEM_QUESTIONS } from '../src/cli/help-text.ts';
 import type { EnvWriter } from '../src/env/shell-profile.ts';
 import { SECRET_NAMES, type SecretName, type SecretStore } from '../src/secrets/secret-store.ts';
 import { createLocalState, STATE_FILE, type LocalState } from '../src/state/local-state.ts';
 import { isJsonObject } from '../src/system/json.ts';
-import type { Choice, Prompter, Reporter } from '../src/ui/prompter.ts';
+import type { Choice, ChoiceGroup, Prompter, Reporter } from '../src/ui/prompter.ts';
 
 import { stubRestorer } from './stub-restorer.ts';
 
@@ -274,7 +275,8 @@ export const missingAgent: DetectedAgent = { installed: false, baseDir: null, ve
  * asking again; an Error answer is thrown, like a question the user cancels. Each yes/no
  * question's default answer is recorded in `confirmDefaults` (T114). `last` answers push's and
  * pull's question after their summary (T115) by its words, not from the script, so a run that
- * does not ask it leaves no spare answer for a question added later (QA-03).
+ * does not ask it leaves no spare answer for a question added later (QA-03). "Everything or let
+ * me choose" is answered "everything", unrecorded, unless the next scripted answer is `choose`.
  */
 export function scriptedPrompter(
   answers: unknown[],
@@ -283,6 +285,8 @@ export function scriptedPrompter(
   const asked: string[] = [];
   const rejected: string[] = [];
   const confirmDefaults: boolean[] = [];
+  /** Each grouped checklist as shown, with its starting ticks. */
+  const lists: { groups: readonly ChoiceGroup<string>[]; initial: readonly string[] }[] = [];
   const next = (message: string, validate?: (value: string) => string | undefined): unknown => {
     for (;;) {
       asked.push(message);
@@ -315,11 +319,28 @@ export function scriptedPrompter(
     return answer;
   };
   const prompter: Prompter = {
-    select: (message, choices) => Promise.resolve(choice(message, choices, next(message))),
+    select: (message, choices) => {
+      const how = message === ITEM_QUESTIONS.push.how || message === ITEM_QUESTIONS.pull.how;
+      return Promise.resolve(
+        choice(message, choices, how && answers[0] !== 'choose' ? 'all' : next(message)),
+      );
+    },
     multiselect: (message, choices) => {
       const answer = next(message);
       if (!Array.isArray(answer)) throw wrong(message, 'a list', answer);
       return Promise.resolve(answer.map((value: unknown) => choice(message, choices, value)));
+    },
+    groupMultiselect: (message, groups, options) => {
+      const answer = next(message);
+      lists.push({ groups, initial: options?.initial ?? [] });
+      const choices = groups.flatMap((group) => group.choices);
+      // A function gets the ticks the list starts with and returns the final ones.
+      const ticked: unknown =
+        typeof answer === 'function'
+          ? (answer as (initial: readonly string[]) => unknown)(options?.initial ?? [])
+          : answer;
+      if (!Array.isArray(ticked)) throw wrong(message, 'a list', ticked);
+      return Promise.resolve(ticked.map((value: unknown) => choice(message, choices, value)));
     },
     text: (message, options) => Promise.resolve(text(message, options?.validate)),
     password: (message, options) => Promise.resolve(text(message, options?.validate)),
@@ -334,7 +355,7 @@ export function scriptedPrompter(
       return Promise.resolve(answer);
     },
   };
-  return { prompter, asked, rejected, left: answers, confirmDefaults };
+  return { prompter, asked, rejected, left: answers, confirmDefaults, lists };
 }
 
 /**

@@ -1,4 +1,9 @@
-import { type Bundle, type BundleScope, type SourceOs } from '@agentnomad/contracts';
+import {
+  type Bundle,
+  type BundleFile,
+  type BundleScope,
+  type SourceOs,
+} from '@agentnomad/contracts';
 import type { BundleCodec, CryptoService } from '@agentnomad/core';
 
 import {
@@ -23,10 +28,25 @@ import { finishSetups, setupLabel, type SetupOutcome } from '../cli/setup-outcom
 import { planEnvRestore, warnNotSaved, writeEnvValues } from '../env/env-restore.ts';
 import { ENV_BUNDLE_PATH, parseEnvSection, type EnvSection } from '../env/env-section.ts';
 import type { EnvWriter } from '../env/shell-profile.ts';
+import { askForPull, askHow, pickedFiles, type HowToChoose } from '../items/choose-items.ts';
+import {
+  compareSetups,
+  envNamesIn,
+  groupsOf,
+  holdsPicked,
+  idsNamed,
+  portableBundleFiles,
+  portableFiles,
+  splitSetup,
+  UnknownItemsError,
+  unmatchedNames,
+  type ListedItem,
+} from '../items/setup-items.ts';
 import {
   fromBundleFiles,
   localPathResolver,
   preferLocalEquivalents,
+  rawFiles,
 } from '../push/bundle-files.ts';
 import type { SecretStore } from '../secrets/secret-store.ts';
 import type { LocalState } from '../state/local-state.ts';
@@ -38,6 +58,11 @@ import { downloadSetup, listSavedSetups, type SavedSetup } from './saved-setups.
 
 export interface PullDeps {
   readonly prompter: Prompter;
+  /**
+   * Asks "everything or choose": its own, so answering "everything" does not count as a question
+   * that makes pull show its summary and ask again (T115).
+   */
+  readonly howPrompter?: Prompter;
   readonly reporter: Reporter;
   readonly registry: () => AgentRegistry;
   readonly secrets: () => Promise<SecretStore>;
@@ -54,7 +79,7 @@ export interface PullDeps {
 }
 
 /** What the apply step gets: no prompter, so it cannot ask anything (T59). */
-export type PullApplyDeps = Omit<PullDeps, 'prompter'>;
+export type PullApplyDeps = Omit<PullDeps, 'prompter' | 'howPrompter'>;
 
 /** The logged-in session and the data key, for the length of one pull. */
 export interface PullKeys {
@@ -65,8 +90,20 @@ export interface PullKeys {
 
 type ScopeChoice = 'global' | 'project' | 'both';
 
+/** What the user picked from a saved setup, when they chose single things. */
+interface Picked {
+  /** The bundle entries to restore instead of all of them. */
+  readonly files: BundleFile[];
+  /** Differing things not picked: their saved copies stay when this PC pushes. */
+  readonly leftOut: readonly string[];
+  /** Picking a claude.ai copy, plugin data or a saved value is the yes to adding it. */
+  readonly parts: ReadonlyMap<string, boolean>;
+  readonly envNames: readonly string[];
+}
+
 /** A setup downloaded, checked and reviewed. */
 interface Prepared {
+  readonly picked: Picked | null;
   readonly adapter: AgentAdapter;
   readonly setup: SavedSetup;
   readonly bundle: Bundle;
@@ -94,6 +131,10 @@ export interface PlannedRestore {
   readonly conflicts: ReadonlyMap<string, ConflictChoice>;
   /** Saved environment values to add, already chosen. */
   readonly env: { readonly section: EnvSection; readonly toAdd: readonly string[] } | null;
+  /** Ids of things that were not picked and differ here, noted for this PC's next push. */
+  readonly leftOut?: readonly string[];
+  /** The saved copy holds things only picked by themselves (chats), noted for the next push. */
+  readonly hasPicked?: boolean;
   /** The agent's own answers for this setup: how to write it and what follows (T61). */
   readonly agentPlan: AgentRestorePlan;
 }
@@ -281,6 +322,48 @@ export function createPullPlanner(deps: PullDeps) {
     return { ask, fixed };
   }
 
+  /** Which things of one saved setup to restore: ticked in a list, or named by `--only`. */
+  async function pick(
+    adapter: AgentAdapter,
+    setup: SavedSetup,
+    bundle: Bundle,
+    current: readonly CollectedFile[],
+    how: Exclude<HowToChoose, { kind: 'all' }>,
+  ): Promise<Picked | null> {
+    const rules = adapter.items;
+    if (rules === undefined) return null;
+    const saved = splitSetup(rules, rawFiles(bundle.files));
+    const here = splitSetup(
+      rules,
+      portableFiles(current, localPathResolver(deps.platform, deps.homedir)),
+    );
+    const listed = compareSetups(groupsOf(rules), here, saved).filter(
+      ({ state }) => state !== 'only-here',
+    );
+    const ids =
+      how.kind === 'named'
+        ? idsNamed(how.only, listed)
+        : await askForPull(
+            prompter,
+            describe(adapter, setup),
+            groupsOf(rules),
+            listed,
+            new Set(await deps.localState().leftOutOf(adapter.id, setup.scopeKey)),
+          );
+    const chosen = listed.filter(({ item }) => ids.has(item.id));
+    const names = (entries: readonly ListedItem[]) => entries.map(({ item }) => item.id);
+    if (how.kind === 'named') {
+      const unknown = unmatchedNames(how.only, listed);
+      if (unknown.length > 0) throw new UnknownItemsError('--only', unknown, names(listed));
+    }
+    return {
+      files: portableBundleFiles(pickedFiles(saved, here, ids)),
+      leftOut: names(listed.filter(({ item, state }) => !ids.has(item.id) && state !== 'same')),
+      parts: new Map(chosen.flatMap(({ item }) => (item.part ? [[item.part, true] as const] : []))),
+      envNames: envNamesIn(ids),
+    };
+  }
+
   /**
    * Everything about one setup that comes before writing: download and check it, and ask
    * about an older copy and about what would run programs. An outcome: it is skipped.
@@ -291,6 +374,7 @@ export function createPullPlanner(deps: PullDeps) {
     setup: SavedSetup,
     keys: PullKeys,
     options: PullOptions,
+    how: HowToChoose,
   ): Promise<Prepared | SetupOutcome> {
     const spinner = reporter.spinner();
     spinner.start(`Downloading and decrypting the ${describe(adapter, setup)}…`);
@@ -331,15 +415,21 @@ export function createPullPlanner(deps: PullDeps) {
     const target: ScopeTarget =
       scope.kind === 'global' ? { kind: 'global' } : { kind: 'project', projectDir: deps.cwd };
     const resolver = localPathResolver(deps.platform, deps.homedir);
-    let files = fromBundleFiles(bundle.files, resolver);
+    // What this PC has now: files that only differ in the home path's slashes stay as they
+    // are, and anything that runs programs and is new here is confirmed before writing.
+    const current = await adapter.collector.collect(target, { includeMemory: true });
+    const picked = how.kind === 'all' ? null : await pick(adapter, setup, bundle, current, how);
+    const entries = picked?.files ?? bundle.files;
+    if (entries.length === 0) {
+      reporter.info(`Nothing was picked from the ${describe(adapter, setup)}.`);
+      return { setup: describe(adapter, setup), result: 'declined' };
+    }
+    let files = fromBundleFiles(entries, resolver);
     const versionNote =
       adapter.inspector?.versionNotice?.(bundle.agentVersion, version, files) ?? null;
     if (versionNote !== null) reporter.warn(versionNote);
 
-    // What this PC has now: files that only differ in the home path's slashes stay as they
-    // are, and anything that runs programs and is new here is confirmed before writing.
-    const current = await adapter.collector.collect(target, { includeMemory: true });
-    files = preferLocalEquivalents(bundle.files, files, current, resolver);
+    files = preferLocalEquivalents(entries, files, current, resolver);
     const review = adapter.restorer.reviewRunnable(files, current);
     let declined = false;
     if (review.length > 0) {
@@ -366,7 +456,7 @@ export function createPullPlanner(deps: PullDeps) {
       }
     }
 
-    return { adapter, setup, bundle, revision, target, files, current, declined };
+    return { adapter, setup, bundle, revision, target, files, current, declined, picked };
   }
 
   /** The answer for each file that is here and differs, as the agent's restorer lists them. */
@@ -389,6 +479,7 @@ export function createPullPlanner(deps: PullDeps) {
     restore: Omit<PlannedRestore, 'agentPlan'>,
     conflicts: ReturnType<typeof conflictAsker>,
     options: PullOptions,
+    picked: Picked | null,
   ): Promise<AgentRestorePlan> {
     const { adapter, target, files } = restore;
     if (adapter.planRestore === undefined) {
@@ -408,7 +499,7 @@ export function createPullPlanner(deps: PullDeps) {
       reporter,
       assumeYes: options.yes,
       allowCommands: options.allowCommands === true,
-      parts: options.parts ?? new Map(),
+      parts: picked?.parts ?? options.parts ?? new Map(),
     });
   }
 
@@ -423,6 +514,7 @@ export function createPullPlanner(deps: PullDeps) {
         return null;
       }
       const agents = await chooseAgents(saved, options);
+      const listsThings = agents.some(({ adapter }) => adapter.items !== undefined);
       if (agents.length === 0) {
         reporter.info('None of the saved setups are for an agent agentnomad supports here.');
         return null;
@@ -439,18 +531,30 @@ export function createPullPlanner(deps: PullDeps) {
         reporter,
       );
 
+      const how: HowToChoose = listsThings
+        ? await askHow('pull', deps.howPrompter ?? prompter, {
+            only: options.only,
+            answered:
+              options.yes ||
+              options.conflict !== undefined ||
+              options.allowCommands !== undefined ||
+              options.envValues !== undefined ||
+              options.parts !== undefined,
+          })
+        : { kind: 'all' };
+
       const outcomes: SetupOutcome[] = [];
       const prepared: Prepared[] = [];
       for (const { adapter, version, setups } of chosen) {
         for (const setup of setups) {
-          const ready = await prepareOne(adapter, version, setup, keys, options);
+          const ready = await prepareOne(adapter, version, setup, keys, options, how);
           if ('result' in ready) outcomes.push(ready);
           else prepared.push(ready);
         }
       }
 
       const conflicts = conflictAsker(options);
-      const answered: Omit<PlannedRestore, 'agentPlan'>[] = [];
+      const answered: (Omit<PlannedRestore, 'agentPlan'> & { picked: Picked | null })[] = [];
       for (const ready of prepared) {
         const answers = await answerConflicts(ready, conflicts.ask);
         const envFile = ready.files.find((file) => file.path === ENV_BUNDLE_PATH);
@@ -468,6 +572,7 @@ export function createPullPlanner(deps: PullDeps) {
                   assumeYes: options.yes,
                   allowCommands: options.allowCommands === true,
                   ...(options.envValues !== undefined && { choice: options.envValues }),
+                  ...(ready.picked !== null && { choice: ready.picked.envNames }),
                   isRedirectVariable: (name) => ready.adapter.restorer.isRedirectVariable(name),
                 })
               ).toAdd,
@@ -484,6 +589,11 @@ export function createPullPlanner(deps: PullDeps) {
           declined: ready.declined,
           conflicts: answers,
           env,
+          picked: ready.picked,
+          ...(ready.picked !== null && { leftOut: ready.picked.leftOut }),
+          hasPicked:
+            ready.adapter.items !== undefined &&
+            holdsPicked(ready.adapter.items, rawFiles(ready.bundle.files)),
         });
       }
       // Once for the whole pull: a name given to --env-values that no setup saved a value for
@@ -494,10 +604,10 @@ export function createPullPlanner(deps: PullDeps) {
       }
       // Then each agent's own questions, still before anything is written (T61).
       const restores: PlannedRestore[] = [];
-      for (const restore of answered) {
+      for (const { picked, ...restore } of answered) {
         restores.push({
           ...restore,
-          agentPlan: await planAgent(restore, conflicts, options),
+          agentPlan: await planAgent(restore, conflicts, options, picked),
         });
       }
       return { restores, outcomes, conflictAnswer: conflicts.fixed() };
@@ -543,6 +653,8 @@ export function createPullApplier(deps: PullApplyDeps) {
     // replacing them (T46, BUG-05).
     await deps.localState().setRevision(adapter.id, setup.scopeKey, revision, {
       partial: declined || planned.agentPlan.declined === true || notAsked.length > 0,
+      ...(planned.leftOut !== undefined && { leftOut: planned.leftOut }),
+      ...(planned.hasPicked === true && { picked: true }),
     });
     if (setup.projectName !== null)
       await deps.localState().rememberProject(deps.cwd, setup.projectName);
@@ -594,7 +706,11 @@ export function createPullApplier(deps: PullApplyDeps) {
  */
 export function createPullCommand(deps: PullDeps): Pick<CommandHandlers, 'pull'> {
   const questions = countingPrompter(deps.prompter);
-  const planner = createPullPlanner({ ...deps, prompter: questions.prompter });
+  const planner = createPullPlanner({
+    ...deps,
+    prompter: questions.prompter,
+    howPrompter: deps.prompter,
+  });
   const applier = createPullApplier(deps);
 
   /** The summary and its one question (T115); `false`: the user said no, nothing is written. */

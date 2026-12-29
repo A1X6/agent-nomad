@@ -236,6 +236,13 @@ loop) into a shared `agents/shared/` module rather than copying them.
   help for `--<id>` / `--no-<id>` in push and pull); the collector gets the chosen ids in
   `options.include`. The command line builds the flags from the registered adapters: nothing
   to add in `cli/`.
+- **`items`:** how a setup splits into single things (a skill, an MCP server) under groups, so
+  the user can add, update, remove or restore one; `--only` and `--remove` take their ids.
+  `split(files)` must put every file in a thing, and give a part of a shared JSON file as an
+  object with only that part (see `claude-code/setup-items.ts`). Joining them back is shared
+  code (`items/setup-items.ts`). Without it, a setup is saved and restored whole.
+  `pickedOnly` is for things that must never be part of "everything" (past chats): mark them
+  `pickedOnly` in `split`, and write them in `planRestore` (see `claude-code/chats.ts`).
 - **`contents`:** what a setup always, optionally and never holds, in the words of `--help`
   (see `claude-code/claude-code-contents.data.ts`); `push --help` and `pull --help` show it
   under "What is saved" and "What is restored". Without it, the agent has no such section.

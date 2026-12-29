@@ -29,10 +29,16 @@ export interface PushOptions extends ScopeFlags {
    * the part's `defaultYes`, T114: claude.ai skills and plugins yes, plugin data no).
    */
   readonly parts?: ReadonlyMap<string, boolean>;
+  /** `--only`: save only these things (groups or item ids); the rest stays as it is saved. */
+  readonly only?: readonly string[];
+  /** `--remove`: take these things out of the saved copy; the rest stays as it is saved. */
+  readonly remove?: readonly string[];
 }
 
 export interface PullOptions extends ScopeFlags {
   readonly yes: boolean;
+  /** `--only`: restore only these things (groups or item ids). */
+  readonly only?: readonly string[];
   /**
    * `--merge`, `--overwrite` or `--skip-existing`: one answer for every file here that differs,
    * instead of asking (default with --yes: merge).
@@ -55,6 +61,11 @@ export interface PullOptions extends ScopeFlags {
    * not, instead of asking (with --yes, T114: claude.ai skills and plugins yes, plugin data no).
    */
   readonly parts?: ReadonlyMap<string, boolean>;
+}
+
+export interface ListOptions {
+  /** `--items`: also every thing in each setup, with the names `--only` takes. */
+  readonly items: boolean;
 }
 
 interface DeleteOptions extends ScopeFlags {
@@ -83,7 +94,7 @@ export interface CommandHandlers {
   logout(): Promise<void>;
   push(options: PushOptions): Promise<void>;
   pull(options: PullOptions): Promise<void>;
-  list(): Promise<void>;
+  list(options?: ListOptions): Promise<void>;
   agents(): Promise<void>;
   status(options: ScopeFlags): Promise<void>;
   delete(options: DeleteOptions): Promise<void>;

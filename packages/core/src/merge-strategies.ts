@@ -41,7 +41,7 @@ const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
  * A number `JSON.parse` could not keep, anywhere inside `value`: a whole number past the safe
  * range (T45), or one too large for a double (`1e400` is `Infinity`, written back as `null`).
  */
-function hasUnsafeNumber(value: unknown): boolean {
+export function hasUnsafeNumber(value: unknown): boolean {
   if (typeof value === 'number') {
     return !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value));
   }

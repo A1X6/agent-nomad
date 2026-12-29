@@ -54,6 +54,18 @@ export function parseEnvValues(value: string): EnvValuesChoice {
   return [...new Set(names)];
 }
 
+/** `--only skills/review,mcp/github`: names of things or groups, in order, without repeats. */
+export function parseItemNames(value: string): string[] {
+  const names = value
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (names.length === 0) {
+    throw new InvalidArgumentError('Give at least one group or name, e.g. skills/review.');
+  }
+  return [...new Set(names)];
+}
+
 /** `--project <name>`: the same rules the bundle format uses for project names. */
 export function parseProjectName(value: string): string {
   const parsed = ProjectNameSchema.safeParse(value);

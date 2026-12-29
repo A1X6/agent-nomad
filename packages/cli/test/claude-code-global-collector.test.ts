@@ -131,6 +131,12 @@ describe('global collector: what is taken', () => {
     expect(files.some((path) => path.startsWith('skills/synced'))).toBe(false);
   });
 
+  it("never takes skills/.trash/, the claude.ai skills Claude Code's sync removed", async () => {
+    await writeTestFile(join(base, 'skills', '.trash', '1796-a', 'brag', 'SKILL.md'));
+    await writeTestFile(join(base, 'skills', 'mine', 'SKILL.md'));
+    expect(paths(await collect())).toEqual(['skills/mine/SKILL.md']);
+  });
+
   it('never takes .claude-plugin/types/ of a plugin in skills/ (T97)', async () => {
     const mod = join(base, 'skills', 'probe-mod', '.claude-plugin');
     await writeTestFile(join(mod, 'plugin.json'), '{}');

@@ -26,26 +26,56 @@ import {
   type ChosenAgent,
   type CollectedFile,
   type ScopeTarget,
+  type SetupItems,
 } from '../agents/adapter.ts';
 import { showNotices, unknownEntriesNotice } from '../agents/notices.ts';
 import type { ApiClient } from '../api/api-client.ts';
 import { ApiError } from '../api/api-errors.ts';
 import { readDataKey, withSession } from '../auth/local-session.ts';
 import type { CommandHandlers, PushOptions } from '../cli/commands.ts';
-import { ENV_VALUES_NONE, QUESTION_REASON } from '../cli/help-text.ts';
+import { ENV_VALUES_ALL, ENV_VALUES_NONE, QUESTION_REASON } from '../cli/help-text.ts';
 import { checkProjectFolder } from '../cli/project-folder.ts';
 import { finishSetups, setupLabel, type SetupOutcome } from '../cli/setup-outcomes.ts';
 import { scanEnvReferences } from '../env/env-references.ts';
 import { chooseEnvValues, envSectionFile } from '../env/env-section.ts';
-import { listSavedRevisions } from '../pull/saved-setups.ts';
+import {
+  askForPush,
+  askHow,
+  namedForPush,
+  type HowToChoose,
+  type PushSelection,
+} from '../items/choose-items.ts';
+import {
+  compareSetups,
+  groupLines,
+  groupsOf,
+  holdsPicked,
+  portableBundleFiles,
+  portableFiles,
+  sameFiles,
+  someNames,
+  splitSetup,
+  UnknownItemsError,
+  unmatchedNames,
+  type ListedItem,
+  type SplitSetup,
+} from '../items/setup-items.ts';
+import { downloadSetup, listSavedRevisions } from '../pull/saved-setups.ts';
 import type { SecretStore } from '../secrets/secret-store.ts';
 import type { LocalState } from '../state/local-state.ts';
 import { countingPrompter } from '../ui/counting-prompter.ts';
 import { formatSize, formatSizeOver } from '../ui/format-size.ts';
 import { printableLine } from '../ui/printable.ts';
 import type { Prompter, Reporter } from '../ui/prompter.ts';
-import { localPathResolver, toBundleFiles } from './bundle-files.ts';
-import { pushSummary, uploadQuestion, type ChosenContent } from './push-summary.ts';
+import { localPathResolver, rawFiles, toBundleFiles } from './bundle-files.ts';
+import { changeLines, pushSummary, uploadQuestion, type ChosenContent } from './push-summary.ts';
+import {
+  everythingBut,
+  planThings,
+  type SavedCopy,
+  type SetupChanges,
+  type ThingsPlan,
+} from './push-things.ts';
 
 export interface PushDeps {
   readonly prompter: Prompter;
@@ -79,6 +109,12 @@ export interface PushKeys {
   readonly dataKey: Uint8Array;
 }
 
+/** What encryption adds to a bundle, rounded up. */
+const SEALED_EXTRA_BYTES = 1024;
+
+/** How many chats are named when the picked ones do not fit. */
+const LARGEST_SHOWN = 5;
+
 type ScopeChoice = 'global' | 'project' | 'both';
 
 /** One save: an agent and a scope. */
@@ -108,6 +144,35 @@ export interface PlannedUpload {
   readonly notes: readonly string[];
   /** What goes in only when the user chooses it, as the summary before upload names it (T115). */
   readonly chosen: readonly ChosenContent[];
+  /** Its things by group, for the summary; missing when the agent has no such list. */
+  readonly groups?: readonly string[];
+  /** What changes in the saved copy, when single things were chosen. */
+  readonly changes?: SetupChanges;
+  /** What the state file notes once it is saved: things kept as saved, and a partial pull. */
+  readonly note?: {
+    readonly leftOut: readonly string[];
+    readonly partial: boolean;
+    /** It holds things only picked by themselves (chats). */
+    readonly picked: boolean;
+  };
+}
+
+/** One setup collected from this PC, before anything is decided about it. */
+interface Collected {
+  readonly item: PushItem;
+  readonly scopeKey: string;
+  readonly files: readonly CollectedFile[];
+  readonly chosen: readonly ChosenContent[];
+}
+
+/** A collected setup beside its saved copy, thing by thing. */
+interface Compared extends Collected {
+  readonly rules: SetupItems;
+  readonly here: SplitSetup;
+  readonly saved: SavedCopy | null;
+  readonly savedRevision: number;
+  readonly listed: readonly ListedItem[];
+  readonly leftOutBefore: ReadonlySet<string>;
 }
 
 /** Every answer push needs, gathered before the first upload (T59). */
@@ -119,6 +184,27 @@ export interface PushPlan {
 
 const describe = (item: PushItem) =>
   setupLabel(item.adapter.displayName, item.scope.kind === 'global' ? null : item.scope.name);
+
+/** Every name must be a group or a thing: `--only` of any copy, `--remove` of the saved one. */
+function checkNames(
+  how: Extract<HowToChoose, { kind: 'named' }>,
+  setups: readonly Pick<Compared, 'listed'>[],
+): void {
+  const listed = setups.flatMap((setup) => setup.listed);
+  const check = (flag: string, names: readonly string[], among: readonly ListedItem[]) => {
+    const unknown = unmatchedNames(names, among);
+    if (unknown.length > 0) {
+      const known = [...new Set(among.map(({ item }) => item.id))];
+      throw new UnknownItemsError(flag, unknown, known);
+    }
+  };
+  check('--only', how.only, listed);
+  check(
+    '--remove',
+    how.remove,
+    listed.filter(({ state }) => state !== 'only-here'),
+  );
+}
 
 /**
  * Push's plan step (T59): asks every question (agents, scopes, project name, memory, the
@@ -278,18 +364,38 @@ export function createPushPlanner(deps: PushDeps) {
   }
 
   /**
-   * Collects one setup and asks which environment values go with it, with what the summary
-   * says about its files; `null`: nothing to save.
+   * For choosing single things: memory and every optional part, so the list can show them. What
+   * is not ticked never leaves this PC.
+   */
+  async function allContents(items: readonly PushItem[]): Promise<Contents> {
+    const include = new Map<AgentAdapter, Set<string>>();
+    for (const { adapter, scope } of items) {
+      const parts = include.get(adapter) ?? new Set<string>();
+      include.set(adapter, parts);
+      if (adapter.items === undefined) continue;
+      for (const part of adapter.optionalParts ?? []) {
+        if (part.scope !== scope.kind) continue;
+        const found = await part.available();
+        if (found.problem) reporter.warn(part.unreadable(found.problem));
+        if (found.notice) reporter.warn(found.notice);
+        if (found.names.length > 0) parts.add(part.id);
+      }
+    }
+    return { includeMemory: true, include };
+  }
+
+  /**
+   * Collects one setup and asks which environment values go with it; `null`: nothing to save.
+   * `things`: single things are chosen from it later, so it takes every value without asking,
+   * reads what is only picked by itself (chats, only the named ones for `--only`), and may be
+   * empty.
    */
   async function collectItem(
     item: PushItem,
     contents: Contents,
     options: PushOptions,
-  ): Promise<{
-    bundle: Omit<Bundle, 'revision'>;
-    notes: readonly string[];
-    chosen: readonly ChosenContent[];
-  } | null> {
+    things: Exclude<HowToChoose, { kind: 'all' }> | null,
+  ): Promise<Pick<Collected, 'files' | 'chosen'> | null> {
     const leftOut: string[] = [];
     const parts = new Set(
       (item.adapter.optionalParts ?? [])
@@ -306,13 +412,32 @@ export function createPushPlanner(deps: PushDeps) {
         onSkipped: (path, reason) => leftOut.push(`  - ${path}: ${reason}`),
       })),
     ];
+    const { pickedOnly } = item.adapter.items ?? {};
+    if (things !== null && pickedOnly !== undefined) {
+      const wanted = (id: string) =>
+        things.kind === 'choose' ||
+        things.only.includes(id) ||
+        things.only.includes(pickedOnly.group);
+      const spinner = reporter.spinner();
+      spinner.start(`Looking at what else the ${describe(item)} could hold…`);
+      try {
+        collected.push(
+          ...(await pickedOnly.collect(item.target, {
+            wanted,
+            onSkipped: (what, reason) => leftOut.push(`  - ${printableLine(what)}: ${reason}`),
+          })),
+        );
+      } finally {
+        spinner.stop();
+      }
+    }
     if (leftOut.length > 0) reporter.warn([`${describe(item)}: left out`, ...leftOut].join('\n'));
     const unknown = unknownEntriesNotice(
       item.adapter.displayName,
       (await item.adapter.inspector?.unknownEntries(item.target)) ?? [],
     );
     if (unknown !== null) reporter.warn(`${describe(item)}: ${unknown}`);
-    if (collected.length === 0) {
+    if (collected.length === 0 && things === null) {
       reporter.info(`Nothing to save for the ${describe(item)}.`);
       return null;
     }
@@ -323,6 +448,7 @@ export function createPushPlanner(deps: PushDeps) {
       prompter,
       assumeYes: options.yes,
       ...(options.envValues !== undefined && { choice: options.envValues }),
+      ...(things !== null && { choice: ENV_VALUES_ALL }),
     });
     const named = typeof options.envValues === 'object' ? options.envValues : [];
     const notSaved = named.filter((name) => envSection?.variables[name] === undefined);
@@ -333,17 +459,8 @@ export function createPushPlanner(deps: PushDeps) {
     }
     if (envSection) collected.push(envSectionFile(envSection));
 
-    const resolver = localPathResolver(deps.platform, deps.homedir);
     return {
-      bundle: {
-        formatVersion: BUNDLE_FORMAT_VERSION,
-        agent: item.adapter.id,
-        scope: item.scope,
-        sourceOs: sourceOsOf(deps.platform),
-        agentVersion: item.version,
-        files: toBundleFiles(collected, resolver),
-      },
-      notes: item.adapter.inspector?.pushNotes?.(collected) ?? [],
+      files: collected,
       chosen: [
         { flag: '--memory', chosen: contents.includeMemory ? 'yes' : 'no' },
         {
@@ -368,7 +485,7 @@ export function createPushPlanner(deps: PushDeps) {
     scopeKey: string,
     saved: ReadonlyMap<string, number>,
     options: PushOptions,
-  ): Promise<{ expectedRevision: number } | SetupOutcome> {
+  ): Promise<{ expectedRevision: number; unseen: boolean } | SetupOutcome> {
     const setup = describe(item);
     const skipped = (reason: string): SetupOutcome =>
       options.yes ? { setup, result: 'not-done', reason } : { setup, result: 'declined' };
@@ -402,7 +519,264 @@ export function createPushPlanner(deps: PushDeps) {
         return skipped(reason);
       }
     }
-    return { expectedRevision: onServer ?? 0 };
+    return { expectedRevision: onServer ?? 0, unseen: onServer !== known };
+  }
+
+  /** The collected files as a bundle: this PC's own, or `files` already put together. */
+  function bundleOf(
+    item: PushItem,
+    files: Bundle['files'],
+    sourceOs = sourceOsOf(deps.platform),
+  ): Omit<Bundle, 'revision'> {
+    return {
+      formatVersion: BUNDLE_FORMAT_VERSION,
+      agent: item.adapter.id,
+      scope: item.scope,
+      sourceOs,
+      agentVersion: item.version,
+      files,
+    };
+  }
+
+  /** Puts a collected setup beside its saved copy (downloaded and opened on this PC). */
+  async function compare(
+    collected: Collected,
+    rules: SetupItems,
+    onServer: number | null,
+    keys: PushKeys,
+  ): Promise<Compared> {
+    const { item, scopeKey, files } = collected;
+    const here = splitSetup(
+      rules,
+      portableFiles(files, localPathResolver(deps.platform, deps.homedir)),
+    );
+    let saved: SavedCopy | null = null;
+    let savedRevision = 0;
+    if (onServer !== null) {
+      const spinner = reporter.spinner();
+      spinner.start(`Reading the saved ${describe(item)}…`);
+      try {
+        const { bundle, revision } = await withSession(keys.secrets, () =>
+          downloadSetup(
+            {
+              agent: item.adapter.id,
+              scopeKey,
+              projectName: item.scope.kind === 'project' ? item.scope.name : null,
+            },
+            { api: deps.api(), crypto: keys.crypto, codec: deps.codec, dataKey: keys.dataKey },
+          ),
+        );
+        saved = { ...splitSetup(rules, rawFiles(bundle.files)), sourceOs: bundle.sourceOs };
+        savedRevision = revision;
+      } finally {
+        spinner.stop();
+      }
+    }
+    const listed = compareSetups(groupsOf(rules), here, saved ?? { files: [], items: [] });
+    const leftOutBefore = new Set(await deps.localState().leftOutOf(item.adapter.id, scopeKey));
+    return { ...collected, rules, here, saved, savedRevision, listed, leftOutBefore };
+  }
+
+  /**
+   * The size of a saved copy with things only picked by themselves in it (chats), as it would be
+   * uploaded; 0 without any, as the size of other setups is checked when they are uploaded.
+   */
+  async function sizeWithPicked(item: PushItem, plan: ThingsPlan): Promise<number> {
+    if (item.adapter.items === undefined || !holdsPicked(item.adapter.items, plan.files)) return 0;
+    const bundle = bundleOf(item, portableBundleFiles(plan.files), plan.sourceOs);
+    const encoded = await deps.codec.encode({ ...bundle, revision: 1 });
+    return encoded.byteLength + SEALED_EXTRA_BYTES;
+  }
+
+  /** Says that the picked chats do not fit, naming the largest ones. */
+  function tooLargeWithPicked(
+    setup: string,
+    size: number,
+    plan: ThingsPlan,
+    rules: SetupItems,
+  ): string {
+    const picked = rules
+      .split(plan.files)
+      .filter((item) => item.pickedOnly === true)
+      .map((item) => ({
+        item,
+        size: item.files.reduce((sum, { content }) => sum + content.byteLength, 0),
+      }))
+      .sort((a, b) => b.size - a.size);
+    return [
+      `That makes the ${setup} ${formatSizeOver(size, MAX_BUNDLE_BYTES)}, and a saved setup holds ${formatSize(MAX_BUNDLE_BYTES)}. Pick fewer of these; the largest first:`,
+      ...picked.slice(0, LARGEST_SHOWN).map(({ item }) => `  - ${printableLine(item.label)}`),
+    ].join('\n');
+  }
+
+  /**
+   * One setup whose single things the user chose, by ticking or by `--only` and `--remove`.
+   * Only those change; everything else keeps its saved copy, so a newer saved copy or a partial
+   * pull needs no question here.
+   */
+  async function planChosen(
+    compared: Compared,
+    how: Exclude<HowToChoose, { kind: 'all' }>,
+  ): Promise<PlannedUpload | SetupOutcome> {
+    const { item, scopeKey, here, saved, savedRevision, listed, leftOutBefore, rules } = compared;
+    const setup = describe(item);
+    const state = deps.localState();
+    if (listed.length === 0) {
+      reporter.info(`Nothing to save for the ${setup}.`);
+      return { setup, result: 'done' };
+    }
+    const plan = (selection: PushSelection) =>
+      planThings({
+        groups: groupsOf(rules),
+        here,
+        saved,
+        listed,
+        selection,
+        leftOutBefore,
+        os: sourceOsOf(deps.platform),
+      });
+    let selection: PushSelection;
+    let planned: ThingsPlan;
+    if (how.kind === 'named') {
+      selection = namedForPush(listed, how);
+      if (selection.take.size === 0 && selection.remove.size === 0) {
+        reporter.info(`Nothing named is in the ${setup}, so it stays as it is.`);
+        return { setup, result: 'done' };
+      }
+      planned = plan(selection);
+      const size = await sizeWithPicked(item, planned);
+      if (size > MAX_BUNDLE_BYTES) {
+        reporter.error(tooLargeWithPicked(setup, size, planned, rules));
+        return {
+          setup,
+          result: 'not-done',
+          reason: `${formatSizeOver(size, MAX_BUNDLE_BYTES)}, over the ${formatSize(MAX_BUNDLE_BYTES)} limit`,
+        };
+      }
+    } else {
+      const known = await state.revisionOf(item.adapter.id, scopeKey);
+      const newer = saved !== null && known !== savedRevision;
+      if (newer) {
+        reporter.warn(
+          `The ${setup} was saved from another PC since this PC last had it (revision ${String(savedRevision)}). Things that differ start unticked, so nothing newer is replaced unless you tick it.`,
+        );
+      }
+      // Chats fill a setup fast: the list is shown again until what is ticked fits.
+      let before: ReadonlySet<string> | undefined;
+      for (;;) {
+        selection = await askForPush(
+          prompter,
+          setup,
+          groupsOf(rules),
+          listed,
+          (id) => newer || leftOutBefore.has(id),
+          before,
+        );
+        planned = plan(selection);
+        const size = await sizeWithPicked(item, planned);
+        if (size <= MAX_BUNDLE_BYTES) break;
+        reporter.warn(tooLargeWithPicked(setup, size, planned, rules));
+        before = new Set([...selection.take, ...selection.keep]);
+      }
+    }
+    if (planned.files.length === 0) {
+      reporter.warn(
+        `That would leave nothing in the saved ${setup}, so it was not changed. To delete it, run \`agentnomad delete\`.`,
+      );
+      return { setup, result: 'not-done', reason: 'nothing would be left in it' };
+    }
+    if (saved !== null && sameFiles(planned.files, saved.files)) {
+      reporter.info(`The saved ${setup} already holds exactly that; nothing to upload.`);
+      return { setup, result: 'done' };
+    }
+    return {
+      adapter: item.adapter,
+      setup,
+      scope: item.scope,
+      scopeKey,
+      bundle: bundleOf(item, portableBundleFiles(planned.files), planned.sourceOs),
+      expectedRevision: savedRevision,
+      notes: changeLines(planned.changes),
+      chosen: [],
+      changes: planned.changes,
+      note: {
+        leftOut: planned.leftOut,
+        partial: await state.isPartial(item.adapter.id, scopeKey),
+        picked: holdsPicked(rules, planned.files),
+      },
+    };
+  }
+
+  /**
+   * A push of the whole setup. What this PC left out of its last pull keeps its saved copy, so
+   * pushing never drops things the user only chose not to have here; so do things only picked by
+   * themselves (chats). `unseen`: the saved copy is from another PC, so it may hold some.
+   */
+  async function planWhole(
+    collected: Collected,
+    { expectedRevision, unseen }: { expectedRevision: number; unseen: boolean },
+    keys: PushKeys,
+  ): Promise<PlannedUpload> {
+    const { item, scopeKey, files, chosen } = collected;
+    const rules = item.adapter.items;
+    const whole = {
+      adapter: item.adapter,
+      setup: describe(item),
+      scope: item.scope,
+      scopeKey,
+      expectedRevision,
+      chosen,
+    };
+    const notes = item.adapter.inspector?.pushNotes?.(files) ?? [];
+    const resolver = localPathResolver(deps.platform, deps.homedir);
+    const leftOut = await deps.localState().leftOutOf(item.adapter.id, scopeKey);
+    const mayHoldPicked =
+      rules?.pickedOnly !== undefined &&
+      (unseen || (await deps.localState().hasPicked(item.adapter.id, scopeKey)));
+    if (rules !== undefined && (leftOut.length > 0 || mayHoldPicked) && expectedRevision > 0) {
+      const compared = await compare(collected, rules, expectedRevision, keys);
+      const selection = everythingBut(compared.listed, compared.leftOutBefore);
+      if (selection.keep.size > 0) {
+        const plan = planThings({
+          ...compared,
+          groups: groupsOf(rules),
+          selection,
+          os: sourceOsOf(deps.platform),
+        });
+        const kept = compared.listed.filter(({ item: thing }) => selection.keep.has(thing.id));
+        const labels = (picked: boolean) =>
+          kept
+            .filter(({ item: thing }) => (thing.pickedOnly === true) === picked)
+            .map(({ item: thing }) => printableLine(thing.label));
+        const say = (why: string, names: readonly string[]) => {
+          if (names.length === 0) return;
+          reporter.info(
+            `${describe(item)}: Kept as saved, because ${why}: ${someNames(names)}. To change them, choose single things or use --only.`,
+          );
+        };
+        say('this PC left them out when it last pulled', labels(false));
+        say('they only change when you pick them', labels(true));
+        return {
+          ...whole,
+          bundle: bundleOf(item, portableBundleFiles(plan.files), plan.sourceOs),
+          notes,
+          groups: groupLines(groupsOf(rules), splitSetup(rules, plan.files).items),
+          note: {
+            leftOut: plan.leftOut,
+            partial: false,
+            picked: holdsPicked(rules, plan.files),
+          },
+        };
+      }
+    }
+    return {
+      ...whole,
+      bundle: bundleOf(item, toBundleFiles(files, resolver)),
+      notes,
+      ...(rules !== undefined && {
+        groups: groupLines(groupsOf(rules), splitSetup(rules, files).items),
+      }),
+    };
   }
 
   /** A setup over the bundle's file limit is not done, before anything is encoded (BUG-01). */
@@ -423,7 +797,18 @@ export function createPushPlanner(deps: PushDeps) {
         return { uploads: [], outcomes: [] };
       }
       const items = await chooseItems(agents, options);
-      const contents = await chooseContents(agents, items, options);
+      const listsThings = items.some((item) => item.adapter.items !== undefined);
+      const how: HowToChoose = listsThings
+        ? await askHow('push', deps.prompter, {
+            only: options.only,
+            remove: options.remove,
+            answered: options.yes || options.memory !== undefined,
+          })
+        : { kind: 'all' };
+      const contents =
+        how.kind === 'all'
+          ? await chooseContents(agents, items, options)
+          : await allContents(items);
       await showNotices(
         agents.map(({ adapter }) => adapter),
         'push',
@@ -431,38 +816,46 @@ export function createPushPlanner(deps: PushDeps) {
       );
 
       const outcomes: SetupOutcome[] = [];
-      const collected: {
-        item: PushItem;
-        bundle: Omit<Bundle, 'revision'>;
-        notes: readonly string[];
-        chosen: readonly ChosenContent[];
-      }[] = [];
+      const collected: Collected[] = [];
+      const things = (item: PushItem) =>
+        how.kind !== 'all' && item.adapter.items !== undefined ? how : null;
       for (const item of items) {
-        const found = await collectItem(item, contents, options);
+        const found = await collectItem(item, contents, options, things(item));
         if (found === null) outcomes.push({ setup: describe(item), result: 'done' });
-        else if (found.bundle.files.length > MAX_BUNDLE_FILES)
-          outcomes.push(tooManyFiles(describe(item), found.bundle.files.length));
-        else collected.push({ item, ...found });
+        else if (things(item) === null && found.files.length > MAX_BUNDLE_FILES)
+          outcomes.push(tooManyFiles(describe(item), found.files.length));
+        else {
+          const scopeKey = scopeKeyFor(keys.crypto, keys.dataKey, item.scope);
+          collected.push({ item, scopeKey, ...found });
+        }
       }
       if (collected.length === 0) return { uploads: [], outcomes };
 
       const saved = await withSession(keys.secrets, () => listSavedRevisions(deps.api()));
       const uploads: PlannedUpload[] = [];
-      for (const { item, bundle, notes, chosen } of collected) {
-        const scopeKey = scopeKeyFor(keys.crypto, keys.dataKey, item.scope);
-        const decision = await decide(item, scopeKey, saved, options);
+      const compared = new Map<Collected, Compared>();
+      if (how.kind !== 'all') {
+        for (const each of collected) {
+          const rules = each.item.adapter.items;
+          if (rules === undefined) continue;
+          const onServer = saved.get(`${each.item.adapter.id}/${each.scopeKey}`) ?? null;
+          compared.set(each, await compare(each, rules, onServer, keys));
+        }
+      }
+      if (how.kind === 'named') checkNames(how, [...compared.values()]);
+      for (const each of collected) {
+        const parts = compared.get(each);
+        if (how.kind !== 'all' && parts !== undefined) {
+          const planned = await planChosen(parts, how);
+          if ('result' in planned) outcomes.push(planned);
+          else if (planned.bundle.files.length > MAX_BUNDLE_FILES)
+            outcomes.push(tooManyFiles(planned.setup, planned.bundle.files.length));
+          else uploads.push(planned);
+          continue;
+        }
+        const decision = await decide(each.item, each.scopeKey, saved, options);
         if ('result' in decision) outcomes.push(decision);
-        else
-          uploads.push({
-            adapter: item.adapter,
-            setup: describe(item),
-            scope: item.scope,
-            scopeKey,
-            bundle,
-            expectedRevision: decision.expectedRevision,
-            notes,
-            chosen,
-          });
+        else uploads.push(await planWhole(each, decision, keys));
       }
       return { uploads, outcomes };
     },
@@ -519,7 +912,7 @@ export function createPushApplier(deps: PushApplyDeps) {
               },
             ),
           );
-          await deps.localState().setRevision(planned.adapter.id, scopeKey, revision);
+          await deps.localState().setRevision(planned.adapter.id, scopeKey, revision, planned.note);
           if (planned.scope.kind === 'project')
             await deps.localState().rememberProject(deps.cwd, planned.scope.name);
           result = { kind: 'saved', revision, size };

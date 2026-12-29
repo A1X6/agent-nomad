@@ -43,6 +43,13 @@ export const FLAG_HELP = {
     push: `save these environment variable values with your setup (encrypted; only you can read them): names comma-separated, ${ENV_VALUES_ALL} (every one the setup uses and this PC has) or ${ENV_VALUES_NONE}`,
     pull: `add these saved environment variable values to this PC (shell profile or Windows user variables): names comma-separated, ${ENV_VALUES_ALL} or ${ENV_VALUES_NONE}`,
   },
+  only: {
+    push: 'save only these things from this PC and leave the rest of the saved copy as it is: groups or names, comma-separated (e.g. skills/review,mcp/github; `agentnomad list --items` shows them)',
+    pull: 'restore only these things: groups or names, comma-separated (e.g. skills/review,mcp/github; `agentnomad list --items` shows them)',
+  },
+  remove:
+    'take these things out of the saved copy and leave the rest of it as it is (names as for --only; files on your PCs are not touched)',
+  items: 'also show every thing in each saved setup, with the names --only and --remove take',
   merge:
     'every file here that differs from the saved one: merge them (JSON by key, other files kept with the saved copy next to them)',
   overwrite:
@@ -70,6 +77,26 @@ export const QUESTION_REASON = {
     'Your setup uses them (e.g. API keys); a saved value is encrypted and only you can read it. None are saved unless you tick them.',
   envValuesPull: (one: boolean) =>
     `The setup uses ${one ? 'it' : 'them'}, and ${one ? 'it is' : 'they are'} not set on this PC yet.`,
+} as const;
+
+/** The questions about single things of a setup, and the words beside their answers. */
+export const ITEM_QUESTIONS = {
+  push: {
+    how: 'What to save?',
+    allHint:
+      "this PC's whole setup; memory, keys and plugin data are asked about next, chats are not in it",
+    chooseHint: 'add, update or remove single things, chats too; the rest stays as it is saved',
+    list: (setup: string) =>
+      `Tick what the saved ${setup} should hold. A group's name ticks all of it.`,
+    unticked: (names: string) => `You unticked things that are saved: ${names}. What to do?`,
+  },
+  pull: {
+    how: 'What to restore?',
+    allHint: 'the whole saved setup',
+    chooseHint: 'only the things you tick; the rest of this PC stays as it is',
+    list: (setup: string) =>
+      `Tick what to restore from the saved ${setup}. A group's name ticks all of it.`,
+  },
 } as const;
 
 /** The headings `push --help`, `pull --help` and push's summary group the contents under. */
@@ -137,7 +164,9 @@ export function contentsHelp(
       item(contents.globalLabel, [...contents.global, ...contents.globalAlso]),
       item('a project', [...contents.project, ...contents.projectAlso]),
       `  ${groups.chosen}:`,
-      ...chosen.map(({ flag, help }) => wrap('    ', `${flag}: ${help}`)),
+      ...[...chosen, ...(which === 'push' && contents.picked ? [contents.picked] : [])].map(
+        ({ flag, help }) => wrap('    ', `${flag}: ${help}`),
+      ),
       `  ${groups.never}:`,
       item(contents.globalLabel, [...contents.globalNever, ...contents.globalNeverAlso]),
       item('a project', contents.projectNever),

@@ -1,14 +1,17 @@
-import type { CryptoService } from '@agentnomad/core';
+import type { BundleCodec, CryptoService } from '@agentnomad/core';
 
 import type { AgentRegistry } from '../agents/adapter.ts';
 import type { ApiClient } from '../api/api-client.ts';
 import { readDataKey, withSession } from '../auth/local-session.ts';
 import type { CommandHandlers, ScopeFlags } from '../cli/commands.ts';
+import { groupsOf, splitSetup } from '../items/setup-items.ts';
 import { setupLabel } from '../cli/setup-outcomes.ts';
-import { listSavedSetups, type SavedSetup } from '../pull/saved-setups.ts';
+import { downloadSetup, listSavedSetups, type SavedSetup } from '../pull/saved-setups.ts';
+import { rawFiles } from '../push/bundle-files.ts';
 import type { SecretStore } from '../secrets/secret-store.ts';
 import type { LocalState } from '../state/local-state.ts';
 import { formatSize } from '../ui/format-size.ts';
+import { printableLine } from '../ui/printable.ts';
 import type { Prompter, Reporter } from '../ui/prompter.ts';
 
 export interface SetupCommandDeps {
@@ -18,6 +21,7 @@ export interface SetupCommandDeps {
   readonly secrets: () => Promise<SecretStore>;
   readonly api: () => ApiClient;
   readonly crypto: () => Promise<CryptoService>;
+  readonly codec: BundleCodec;
   readonly localState: () => LocalState;
   /** The current folder, for "this folder is saved as …". */
   readonly cwd: string;
@@ -85,9 +89,36 @@ export function createSetupCommands(
     return groups;
   }
 
+  /** Every thing in one saved setup by group, with the name `--only` and `--remove` take. */
+  async function thingsIn(setup: SavedSetup, secrets: SecretStore): Promise<string[]> {
+    const rules = deps.registry().get(setup.agent)?.items;
+    if (rules === undefined) return [];
+    const dataKey = await readDataKey(secrets);
+    try {
+      const crypto = await deps.crypto();
+      const { bundle } = await withSession(secrets, () =>
+        downloadSetup(setup, { api: deps.api(), crypto, codec: deps.codec, dataKey }),
+      );
+      const { items } = splitSetup(rules, rawFiles(bundle.files));
+      return groupsOf(rules).flatMap((group) => {
+        const inGroup = items.filter((item) => item.group === group.id);
+        if (inGroup.length === 0) return [];
+        const width = Math.max(...inGroup.map((item) => printableLine(item.id).length));
+        return [
+          `    ${group.label}  (${group.id})`,
+          ...inGroup.map(
+            (item) => `      ${printableLine(item.id).padEnd(width)}  ${printableLine(item.label)}`,
+          ),
+        ];
+      });
+    } finally {
+      dataKey.fill(0);
+    }
+  }
+
   return {
-    async list() {
-      const { setups } = await saved();
+    async list(options) {
+      const { secrets, setups } = await saved();
       if (setups.length === 0) {
         reporter.info('Nothing is saved yet. Run `agentnomad push` to save your setup.');
         return;
@@ -101,6 +132,7 @@ export function createSetupCommands(
           lines.push(
             `  ${setupLabel(null, setup.projectName).padEnd(width)}  revision ${String(setup.revision)}  ${formatSize(setup.sizeBytes).padStart(6)}  ${timeAgo(setup.updatedAt, now)}`,
           );
+          if (options?.items === true) lines.push(...(await thingsIn(setup, secrets)));
         }
       }
       reporter.info(lines.join('\n'));

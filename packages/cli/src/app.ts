@@ -168,6 +168,7 @@ function createAppHandlers(
       secrets,
       api,
       crypto,
+      codec: createGzipBundleCodec(),
       localState,
       cwd: app.cwd,
     }),

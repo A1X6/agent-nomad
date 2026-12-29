@@ -13,7 +13,13 @@ import {
   TOOL_SETTINGS_BUNDLE_PATHS,
 } from './global-paths.ts';
 import { CLAUDE_JSON_PROJECT_BUNDLE_PATH } from './project-paths.ts';
-import { COMMAND_SETTINGS, isWatchedVariable, LOGIN_GATEWAY_SETTING } from './reviewed-settings.ts';
+import {
+  AUTO_MODE_SETTING,
+  COMMAND_SETTINGS,
+  isWatchedVariable,
+  LOGIN_GATEWAY_SETTING,
+  SSH_HOST_COMMANDS_SETTING,
+} from './reviewed-settings.ts';
 import { runnableInMarkdown } from './runnable-markdown.ts';
 import {
   commandsInSettings,
@@ -52,7 +58,7 @@ const LOOSENING_MODES: Readonly<
  * one beside others is new, never a change of the others.
  */
 const LIST_LABELS =
-  /^(hook |setting permissions\.(allow|additionalDirectories)$|approved \.mcp\.json server$)/;
+  /^(hook |setting (permissions\.(allow|additionalDirectories)|sshHostCommands)$|approved \.mcp\.json server$)/;
 
 /** Folders whose Markdown files are skills, custom commands or subagents. */
 const MARKDOWN_FOLDERS = /^(\.claude\/)?(skills|commands|agents)\//;
@@ -148,6 +154,17 @@ function settingsEntries(file: CollectedFile, json: Record<string, unknown>): Ru
       typeof value === 'string' ? value : nested.success ? nested.data.command : undefined;
     if (command !== undefined) entries.push(entry(file.path, `setting ${key}`, command));
   }
+  // One entry each, and one that cannot be read is shown as its JSON (SEC-01).
+  const hosts = json[SSH_HOST_COMMANDS_SETTING];
+  for (const host of hosts === undefined ? [] : Array.isArray(hosts) ? hosts : [hosts]) {
+    const read = Command.safeParse(host);
+    const label = `setting ${SSH_HOST_COMMANDS_SETTING}`;
+    entries.push(
+      read.success && read.data.command !== undefined
+        ? entry(file.path, label, read.data.command)
+        : unreadable(file.path, label, host),
+    );
+  }
   const env = JsonObjectSchema.safeParse(json['env']);
   for (const [name, value] of Object.entries(env.success ? env.data : {})) {
     // In a settings `env` block they reach Claude Code and every hook it starts. Redirect
@@ -191,6 +208,12 @@ function settingsEntries(file: CollectedFile, json: Record<string, unknown>): Ru
   if (sandbox.success) {
     const shown = stable(sandbox.data);
     entries.push(entry(file.path, 'setting sandbox', shown, shown));
+  }
+  // The same for the auto mode rules, from the user settings they are read from.
+  const autoMode = json[AUTO_MODE_SETTING];
+  if (autoMode !== undefined && GLOBAL_SETTINGS_FILES.includes(file.path)) {
+    const shown = stable(autoMode);
+    entries.push(entry(file.path, `setting ${AUTO_MODE_SETTING}`, shown, shown));
   }
   if (json['enableAllProjectMcpServers'] === true) {
     entries.push(
