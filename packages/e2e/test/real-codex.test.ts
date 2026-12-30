@@ -216,6 +216,8 @@ it.skipIf(!enabled)(
         at(one, '.claude.json'),
         JSON.stringify({ mcpServers: { web: { type: 'http', url: 'http://127.0.0.1:9/mcp' } } }),
       );
+      // Nothing of the setup above may be in the converted one.
+      ok(await one.run(['delete', '--agent', 'codex', '--global', '--yes']));
       ok(await one.run(['push', '--agent', 'claude-code', '--global', '--yes']));
       ok(
         await one.run([
@@ -286,7 +288,15 @@ it.skipIf(!enabled)(
       git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'x');
 
       await write(at(one, '.codex/config.toml'), 'model = "a"\n');
-      const added = await codex(one, 'plugin', 'marketplace', 'add', pathToFileURL(source).href);
+      // Both PCs reach the repository under its address on GitHub, without the network.
+      const address = 'https://github.com/agentnomad-test/plugins';
+      for (const pc of [one, two]) {
+        await write(
+          at(pc, '.gitconfig'),
+          `[url "${pathToFileURL(source).href}"]\n\tinsteadOf = ${address}.git\n\tinsteadOf = ${address}\n`,
+        );
+      }
+      const added = await codex(one, 'plugin', 'marketplace', 'add', 'agentnomad-test/plugins');
       console.log('marketplace add', added);
       console.log('plugin add', await codex(one, 'plugin', 'add', 'fmt@acme', '--json'));
       console.log(await read(at(one, '.codex/config.toml')));
