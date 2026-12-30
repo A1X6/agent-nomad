@@ -2,7 +2,7 @@ import type { AgentRegistry } from '../agents/adapter.ts';
 import type { CommandHandlers } from '../cli/commands.ts';
 import { projectFolderRefusal } from '../cli/project-folder.ts';
 import type { Reporter } from '../ui/prompter.ts';
-import { mergeEnvScans, scanEnvReferences, type EnvScan } from './env-references.ts';
+import { agentEnv, mergeEnvScans, scanEnvReferences, type EnvScan } from './env-references.ts';
 
 export interface EnvCommandDeps {
   readonly registry: () => AgentRegistry;
@@ -46,9 +46,11 @@ export function createEnvCommand(deps: EnvCommandDeps): Pick<CommandHandlers, 'e
   return {
     async env() {
       const scans: EnvScan[] = [];
+      let { env } = deps;
       for (const adapter of deps.registry().list()) {
         const found = await adapter.detector.detect();
         if (!found.installed) continue;
+        env = await agentEnv(adapter, env);
         const options = { includeMemory: false };
         const global = await adapter.collector.collect({ kind: 'global' }, options);
         scans.push(
@@ -79,12 +81,11 @@ export function createEnvCommand(deps: EnvCommandDeps): Pick<CommandHandlers, 'e
       deps.reporter.info(
         [
           'Environment variables your setups use:',
-          ...describeEnv(scan, deps.env).map((line) => `  ${line}`),
+          ...describeEnv(scan, env).map((line) => `  ${line}`),
         ].join('\n'),
       );
       const missing = scan.variables.filter(
-        (variable) =>
-          !scan.setBySettings.has(variable.name) && (deps.env[variable.name] ?? '') === '',
+        (variable) => !scan.setBySettings.has(variable.name) && (env[variable.name] ?? '') === '',
       ).length;
       if (missing > 0) {
         deps.reporter.warn(

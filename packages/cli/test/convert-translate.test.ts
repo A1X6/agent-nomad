@@ -92,7 +92,7 @@ describe('Claude Code to OpenCode', () => {
   });
 
   it('a subagent keeps its tools, and never gets more', () => {
-    const { files, partly } = toOpencode([
+    const { files, partly, stays } = toOpencode([
       collected(
         'agents/rev.md',
         '---\nname: reviewer\ndescription: Use when: reviewing\ntools: Read, Grep, WebFetch, Bash(git *), mcp__gh__search, TodoWrite\nmaxTurns: 8\ncolor: red\nmodel: opus\n---\nReview.',
@@ -127,6 +127,8 @@ describe('Claude Code to OpenCode', () => {
     expect(partly).toEqual([
       'rev (agent): no tools like TodoWrite there',
       'rev (agent): left out: model',
+    ]);
+    expect(stays).toEqual([
       'plan (agent): OpenCode has an agent called plan of its own; give yours another name',
     ]);
     expect(paths(files)).not.toContain('agents/plan.md');

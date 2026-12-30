@@ -7,6 +7,7 @@ import {
   type ReviewedEntry,
   type RunnableEntry,
 } from '../adapter.ts';
+import { HOME_PREFIX } from '../shared/bundle-paths.ts';
 import { entry, newOrChanged, slashes, stable, unreadable } from '../shared/review.ts';
 import {
   CLI_CONFIG_PATH,
@@ -18,7 +19,7 @@ import {
   pluginPackage,
 } from './opencode-config.ts';
 import { OPENCODE_PATHS } from './opencode-paths.data.ts';
-import { HOME_PREFIX, isDocument, isSetupPath } from './restore-rules.ts';
+import { isDocument, isSetupPath } from './restore-rules.ts';
 
 /*
  * What in an OpenCode setup runs programs or lets OpenCode do more, as its docs and settings

@@ -1,8 +1,14 @@
 import { sameBytes } from '@agentnomad/contracts';
 import { strFromU8, strToU8 } from 'fflate';
 
-import { editJsonText, isPlainObject, parseJsonText, withoutMark } from './json-text.ts';
+import { isPlainObject } from './json-text.ts';
 import type { FileConflict, MergeStrategy, PlannedWrite } from './merge.ts';
+import {
+  hasUnsafeNumber,
+  settingsFormatOf,
+  settingsText,
+  type SettingsFormat,
+} from './settings-format.ts';
 
 /**
  * Suffixes for files the merge strategies create. They go after the original extension,
@@ -19,6 +25,7 @@ export interface MergeStrategyOptions {
 
 export interface MergeStrategies {
   readonly jsonMerge: MergeStrategy;
+  readonly tomlMerge: MergeStrategy;
   readonly textSideBySide: MergeStrategy;
   readonly overwrite: MergeStrategy;
 }
@@ -32,36 +39,12 @@ export function backupStamp(date: Date): string {
 }
 
 /**
- * A number `JSON.parse` could not keep, anywhere inside `value`: a whole number past the safe
- * range (T45), or one too large for a double (`1e400` is `Infinity`, written back as `null`).
+ * The file as a settings object, or `undefined` when it cannot be read as one or holds a number a
+ * merge would change (such files are kept side by side instead).
  */
-export function hasUnsafeNumber(value: unknown): boolean {
-  if (typeof value === 'number') {
-    return !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value));
-  }
-  if (Array.isArray(value)) return value.some(hasUnsafeNumber);
-  if (isPlainObject(value)) return Object.values(value).some(hasUnsafeNumber);
-  return false;
-}
-
-/**
- * The file as a JSON object, or `undefined` when it is not valid JSON (comments and trailing
- * commas are fine), not an object, or holds a number a merge would change (such files are kept
- * side by side instead).
- */
-function parseJsonObject(bytes: Uint8Array): Record<string, unknown> | undefined {
-  const value = parseJsonText(strFromU8(bytes));
-  return isPlainObject(value) && !hasUnsafeNumber(value) ? value : undefined;
-}
-
-/** Whether the text is JSON as it stands, a byte order mark aside: no comments to keep. */
-function isStrictJson(text: string): boolean {
-  try {
-    JSON.parse(withoutMark(text));
-    return true;
-  } catch {
-    return false;
-  }
+function settingsIn(format: SettingsFormat, bytes: Uint8Array) {
+  const value = format.parse(strFromU8(bytes));
+  return value !== undefined && !hasUnsafeNumber(value) ? value : undefined;
 }
 
 /**
@@ -85,7 +68,7 @@ function deepMerge(
 }
 
 /**
- * The three conflict strategies (T11): JSON merge by key, text side by side, overwrite with a
+ * The conflict strategies (T11): JSON and TOML merge by key, text side by side, overwrite with a
  * backup. All pure: they return planned writes.
  */
 export function createMergeStrategies(options: MergeStrategyOptions = {}): MergeStrategies {
@@ -112,28 +95,30 @@ export function createMergeStrategies(options: MergeStrategyOptions = {}): Merge
           ],
   };
 
-  const jsonMerge: MergeStrategy = {
-    name: 'json-merge',
-    appliesTo: (path) => /\.jsonc?$/i.test(path),
+  /** Merges key by key; a file with comments is changed in place, so the user's comments stay. */
+  const mergeByKey = (name: string, files: RegExp): MergeStrategy => ({
+    name,
+    appliesTo: (path) => files.test(path),
     resolve(conflict: FileConflict): readonly PlannedWrite[] {
       if (sameBytes(conflict.existing, conflict.incoming)) return [];
-      const existing = parseJsonObject(conflict.existing);
-      const incoming = parseJsonObject(conflict.incoming);
+      const format = settingsFormatOf(conflict.path);
+      const existing = settingsIn(format, conflict.existing);
+      const incoming = settingsIn(format, conflict.incoming);
       // Cannot merge safely: keep the existing file and write the incoming one next to it.
       if (!existing || !incoming) return textSideBySide.resolve(conflict);
 
       const merged = deepMerge(existing, incoming);
-      const text = strFromU8(conflict.existing);
-      // A file with comments is changed in place, so the user's comments stay.
-      const content = strToU8(
-        (isStrictJson(text) ? undefined : editJsonText(text, merged)) ??
-          `${JSON.stringify(merged, null, 2)}\n`,
-      );
+      const content = strToU8(settingsText(conflict.path, merged, strFromU8(conflict.existing)));
       return sameBytes(content, conflict.existing) ? [] : [{ path: conflict.path, content }];
     },
-  };
+  });
 
-  return { jsonMerge, textSideBySide, overwrite };
+  return {
+    jsonMerge: mergeByKey('json-merge', /\.jsonc?$/i),
+    tomlMerge: mergeByKey('toml-merge', /\.toml$/i),
+    textSideBySide,
+    overwrite,
+  };
 }
 
 /** The strategies a restorer chooses from; an agent passes the merges its files need. */

@@ -34,8 +34,7 @@ export const ENV_VALUES_NONE = 'none';
  * The optional parts' flags carry their own help (`OptionalPart.flagHelp`).
  */
 export const FLAG_HELP = {
-  agent:
-    'which agents to work on, comma-separated (e.g. claude-code,opencode); asked when not given',
+  agent: 'which agents to work on, comma-separated (e.g. claude-code,codex); asked when not given',
   global: "the global setup: the agent's own folder in your home (e.g. ~/.claude)",
   project:
     "a project setup, by the name it was saved under (push: this folder's project; pull: written into this folder)",
@@ -52,7 +51,7 @@ export const FLAG_HELP = {
   },
   convert: {
     from: 'the agent whose saved setup to convert (e.g. claude-code); asked when not given',
-    to: 'the agent to make a saved setup for (e.g. opencode); asked when not given',
+    to: 'the agent to make a saved setup for (e.g. codex); asked when not given',
     global: 'convert the saved global setup',
     project: 'convert a saved project setup, by the name it was saved under',
     only: 'convert only these things: groups or names, comma-separated (`agentnomad list --items` shows them)',
@@ -63,7 +62,7 @@ export const FLAG_HELP = {
     'take these things out of the saved copy and leave the rest of it as it is (names as for --only; files on your PCs are not touched)',
   items: 'also show every thing in each saved setup, with the names --only and --remove take',
   merge:
-    'every file here that differs from the saved one: merge them (JSON by key, other files kept with the saved copy next to them)',
+    'every file here that differs from the saved one: merge them (JSON and TOML by key, other files kept with the saved copy next to them)',
   overwrite:
     'every file here that differs from the saved one: replace it with the saved copy (the old one is backed up)',
   skipExisting: 'every file here that differs from the saved one: leave it as it is',

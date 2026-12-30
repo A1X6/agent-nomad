@@ -1,20 +1,20 @@
 import { hasUnsafeNumber } from '@agentnomad/core';
 
-import { joinJsonParts, settingsObject } from '../../system/json.ts';
+import { isJsonObject, joinJsonParts, settingsObject } from '../../system/json.ts';
 import type { CollectedFile, SetupItem } from '../adapter.ts';
-import { jsonFile } from './file-gathering.ts';
+import { settingsFile } from './file-gathering.ts';
 
 /*
  * Putting a setup's files together into single things (`SetupItem`), for any agent's `items`
- * rules: each thing gets whole files or its part of a JSON file other things are in too.
+ * rules: each thing gets whole files or its part of a settings file other things are in too.
  */
 
 /**
- * The file as a JSON object, or `null` when it is none or holds a number JSON cannot keep: such
+ * The settings file as an object, or `null` when it is none or holds a number JSON cannot keep: such
  * a file is one thing, as taking a part of it would write the number back changed.
  */
 export function parsed(file: CollectedFile): Record<string, unknown> | null {
-  const value = settingsObject(file.content);
+  const value = settingsObject(file.content, file.path);
   return value === null || hasUnsafeNumber(value) ? null : value;
 }
 
@@ -63,17 +63,17 @@ export class ItemBuilder<G extends string = string> {
   }
 }
 
-/** Two parts of one JSON file put together; a file that is no JSON object stays as it is. */
+/** Two parts of one settings file put together; a file that is none stays as it is. */
 function joinParts(a: CollectedFile, b: CollectedFile): CollectedFile {
   const [first, second] = [parsed(a), parsed(b)];
-  if (first === null || second === null) return a;
-  return { ...a, content: jsonFile(a.path, joinJsonParts(first, second)).content };
+  const joined = first === null || second === null ? null : joinJsonParts(first, second);
+  return isJsonObject(joined) ? { ...a, content: settingsFile(a.path, joined).content } : a;
 }
 
-/** A part of the JSON file `whole`: an object with only these entries. */
+/** A part of the settings file `whole`: an object with only these entries. */
 export const partOf = (whole: CollectedFile, value: Record<string, unknown>): CollectedFile => ({
   ...whole,
-  content: jsonFile(whole.path, value).content,
+  content: settingsFile(whole.path, value).content,
 });
 
 /** The things by label, whatever their case. */

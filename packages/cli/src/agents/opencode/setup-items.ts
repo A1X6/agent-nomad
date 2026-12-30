@@ -1,8 +1,9 @@
 import { isJsonObject } from '../../system/json.ts';
 import type { CollectedFile, ItemGroup, SetupItem, SetupItems } from '../adapter.ts';
+import { HOME_PREFIX } from '../shared/bundle-paths.ts';
 import { byLabel, ItemBuilder, parsed, partOf, withoutExtension } from '../shared/item-builder.ts';
-import { CHATS_GROUP } from '../shared/saved-chats.ts';
-import { byDate, chatIdOf, chatItem } from './chats.ts';
+import { byDate, CHATS_GROUP } from '../shared/saved-chats.ts';
+import { chatIdOf, chatItem } from './chats.ts';
 import {
   CLI_CONFIG_PATH,
   CONFIG_PATHS,
@@ -13,7 +14,7 @@ import {
 } from './opencode-config.ts';
 import { isNamed, pointedToBy } from './named-files.ts';
 import { OPENCODE_PATHS } from './opencode-paths.data.ts';
-import { HOME_PREFIX, isSetupPath } from './restore-rules.ts';
+import { isSetupPath } from './restore-rules.ts';
 
 /*
  * An OpenCode setup as single things, under the same groups as a Claude Code one, so the list and

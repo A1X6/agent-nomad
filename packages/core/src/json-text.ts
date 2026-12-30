@@ -45,7 +45,18 @@ export function parseJsonText(text: string): unknown {
   }
 }
 
-const same = (a: unknown, b: unknown): boolean => {
+/** Whether a file's text is JSON as it stands, a byte order mark aside: no comments to keep. */
+export function isStrictJson(text: string): boolean {
+  try {
+    JSON.parse(withoutMark(text));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether two JSON values are the same, whatever the order of their keys. */
+export const same = (a: unknown, b: unknown): boolean => {
   if (Object.is(a, b)) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((item, index) => same(item, b[index]));

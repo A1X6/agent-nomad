@@ -25,6 +25,7 @@ import type { CommandHandlers, PullOptions } from '../cli/commands.ts';
 import { QUESTION_REASON } from '../cli/help-text.ts';
 import { checkProjectFolder, ProjectFolderError } from '../cli/project-folder.ts';
 import { finishSetups, setupLabel, type SetupOutcome } from '../cli/setup-outcomes.ts';
+import { agentEnv } from '../env/env-references.ts';
 import { planEnvRestore, warnNotSaved, writeEnvValues } from '../env/env-restore.ts';
 import { ENV_BUNDLE_PATH, parseEnvSection, type EnvSection } from '../env/env-section.ts';
 import type { EnvWriter } from '../env/shell-profile.ts';
@@ -565,7 +566,7 @@ export function createPullPlanner(deps: PullDeps) {
               toAdd: (
                 await planEnvRestore({
                   section,
-                  env: deps.env,
+                  env: await agentEnv(ready.adapter, deps.env),
                   writer: deps.envWriter(),
                   prompter,
                   reporter,

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
@@ -29,16 +30,23 @@ const NO_KEYCHAIN = `data:text/javascript,${encodeURIComponent(
 )}`;
 
 /** Settings that would point the CLI at the real user's setup instead of this PC's. */
-const INHERITED_OUT = /^(XDG_CONFIG_HOME|CLAUDE_CONFIG_DIR|CLAUDE_CODE_.*|AGENTNOMAD_.*)$/i;
+const INHERITED_OUT =
+  /^(XDG_CONFIG_HOME|CLAUDE_CONFIG_DIR|CLAUDE_CODE_.*|CODEX_.*|AGENTNOMAD_.*)$/i;
+
+const CODEX_COMMANDS = ['codex', 'codex.cmd', 'codex.exe'];
 
 /**
- * The PATH without the folder OpenCode's own installer uses: a simulated PC has OpenCode only when
+ * The PATH without the folders the real OpenCode and Codex are in: a simulated PC has one only when
  * the test gives it a setup, not because the real PC has it.
  */
-const withoutOpencode = (path: string) =>
+const withoutRealAgents = (path: string) =>
   path
     .split(delimiter)
-    .filter((folder) => !/[\\/]\.opencode[\\/]bin[\\/]?$/.test(folder))
+    .filter(
+      (folder) =>
+        !/[\\/]\.opencode[\\/]bin[\\/]?$/.test(folder) &&
+        !CODEX_COMMANDS.some((command) => existsSync(join(folder, command))),
+    )
     .join(delimiter);
 
 export interface RunResult {
@@ -88,7 +96,7 @@ export async function newPc(
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value === undefined || INHERITED_OUT.test(key)) continue;
-    env[key] = key.toUpperCase() === 'PATH' ? withoutOpencode(value) : value;
+    env[key] = key.toUpperCase() === 'PATH' ? withoutRealAgents(value) : value;
   }
   Object.assign(env, {
     HOME: home,

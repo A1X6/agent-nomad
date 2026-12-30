@@ -9,6 +9,7 @@ import {
 import type { AgentRegistry, OptionalPart } from './agents/adapter.ts';
 import { createAgentsCommand } from './agents/agents-command.ts';
 import { createClaudeCodeAdapter } from './agents/claude-code/claude-code-adapter.ts';
+import { createCodexAdapter } from './agents/codex/codex-adapter.ts';
 import { createOpencodeAdapter } from './agents/opencode/opencode-adapter.ts';
 import { createAgentRegistry } from './agents/registry.ts';
 import type { ApiClient } from './api/api-client.ts';
@@ -78,6 +79,7 @@ export function createAppRegistry(
   return createAgentRegistry([
     createClaudeCodeAdapter({ env, homedir, platform }),
     createOpencodeAdapter({ env, homedir, platform }),
+    createCodexAdapter({ env, homedir, platform }),
   ]);
 }
 

@@ -36,7 +36,7 @@ import type { CommandHandlers, PushOptions } from '../cli/commands.ts';
 import { ENV_VALUES_ALL, ENV_VALUES_NONE, QUESTION_REASON } from '../cli/help-text.ts';
 import { checkProjectFolder } from '../cli/project-folder.ts';
 import { finishSetups, setupLabel, type SetupOutcome } from '../cli/setup-outcomes.ts';
-import { scanEnvReferences } from '../env/env-references.ts';
+import { agentEnv, scanEnvReferences } from '../env/env-references.ts';
 import { chooseEnvValues, envSectionFile } from '../env/env-section.ts';
 import {
   askForPush,
@@ -452,7 +452,7 @@ export function createPushPlanner(deps: PushDeps) {
 
     const envSection = await chooseEnvValues({
       scan: scanEnvReferences(collected, item.adapter.envReferences),
-      env: deps.env,
+      env: await agentEnv(item.adapter, deps.env),
       prompter,
       assumeYes: options.yes,
       ...(options.envValues !== undefined && { choice: options.envValues }),
