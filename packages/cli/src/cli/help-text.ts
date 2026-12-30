@@ -14,6 +14,8 @@ export const COMMAND_HELP = {
   logout: 'log out on this PC (your files and saved setups stay as they are)',
   push: 'save your agent setup (settings, skills, hooks…) to your account, encrypted on this PC first',
   pull: 'write a saved setup onto this PC, asking before anything new runs (a project goes into the current folder)',
+  convert:
+    "make another agent's saved setup from one you have saved, on your account (files on your PCs are not touched)",
   list: 'show your saved setups, grouped by agent (changes nothing)',
   agents: 'show the supported agents and which are installed here (changes nothing)',
   status: 'show whether this PC matches your saved setups (changes nothing)',
@@ -48,6 +50,15 @@ export const FLAG_HELP = {
     push: 'save only these things from this PC and leave the rest of the saved copy as it is: groups or names, comma-separated (e.g. skills/review,mcp/github; `agentnomad list --items` shows them)',
     pull: 'restore only these things: groups or names, comma-separated (e.g. skills/review,mcp/github; `agentnomad list --items` shows them)',
   },
+  convert: {
+    from: 'the agent whose saved setup to convert (e.g. claude-code); asked when not given',
+    to: 'the agent to make a saved setup for (e.g. opencode); asked when not given',
+    global: 'convert the saved global setup',
+    project: 'convert a saved project setup, by the name it was saved under',
+    only: 'convert only these things: groups or names, comma-separated (`agentnomad list --items` shows them)',
+    overwrite: 'replace everything the other agent has saved differently',
+    skipExisting: 'leave everything the other agent has saved differently as it is',
+  },
   remove:
     'take these things out of the saved copy and leave the rest of it as it is (names as for --only; files on your PCs are not touched)',
   items: 'also show every thing in each saved setup, with the names --only and --remove take',
@@ -61,9 +72,23 @@ export const FLAG_HELP = {
   yes: {
     push: "answer every question with its default instead of asking: the global setup, no memory, no environment values, each optional part's default",
     pull: "answer every question with its default instead of asking: the global setup, merge files that differ, add missing plain environment values, each optional part's default; never new commands or installs",
+    convert:
+      'convert the global setup without asking, and leave what the other agent has saved differently as it is',
     delete:
       'delete without the last confirmation (which setups is still asked unless --global or --project names them)',
   },
+} as const;
+
+/** The questions of `convert`, and what it says at the end. */
+export const CONVERT_QUESTIONS = {
+  from: 'Which saved setup do you want to convert?',
+  to: 'Which agent is it for?',
+  setups: (agent: string) => `Which saved ${agent} setups?`,
+  replace: (setup: string) =>
+    `The saved ${setup} has these too, and they differ. Tick the ones to replace; the others stay as they are.`,
+  confirm: 'Save this to your account? No file on this PC changes.',
+  next: (agent: string, id: string) =>
+    `To use it, run \`agentnomad pull --agent ${id}\` on the PC where you want it for ${agent}. Pull shows what would run before it writes anything.`,
 } as const;
 
 /** Why push and pull ask each of their own questions, said with the question. */

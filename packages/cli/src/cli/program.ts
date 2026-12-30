@@ -11,6 +11,7 @@ import {
   parseItemNames,
   parseProjectName,
   parseUsername,
+  parseOneAgent,
 } from './flags.ts';
 import {
   COMMAND_HELP,
@@ -283,6 +284,32 @@ export function createProgram({ handlers, optionalParts, agents = [], output }: 
         ...(options.envValues !== undefined && { envValues: options.envValues }),
         ...partsOf(command, parts),
         ...(options.merge && { conflict: 'merge' as const }),
+        ...(options.overwrite && { conflict: 'overwrite' as const }),
+        ...(options.skipExisting && { conflict: 'skip' as const }),
+      }),
+    );
+
+  program
+    .command('convert')
+    .description(COMMAND_HELP.convert)
+    .addOption(new Option('--from <agent>', FLAG_HELP.convert.from).argParser(parseOneAgent))
+    .addOption(new Option('--to <agent>', FLAG_HELP.convert.to).argParser(parseOneAgent))
+    .addOption(new Option('--global', FLAG_HELP.convert.global))
+    .addOption(
+      new Option('--project <name>', FLAG_HELP.convert.project).argParser(parseProjectName),
+    )
+    .addOption(new Option('--only <names>', FLAG_HELP.convert.only).argParser(parseItemNames))
+    .addOption(new Option('--overwrite', FLAG_HELP.convert.overwrite).conflicts('skipExisting'))
+    .addOption(new Option('--skip-existing', FLAG_HELP.convert.skipExisting))
+    .addOption(yesOption('convert'))
+    .action((options) =>
+      handlers.convert({
+        global: options.global === true,
+        yes: options.yes === true,
+        ...(options.from !== undefined && { from: options.from }),
+        ...(options.to !== undefined && { to: options.to }),
+        ...(options.project !== undefined && { project: options.project }),
+        ...(options.only !== undefined && { only: options.only }),
         ...(options.overwrite && { conflict: 'overwrite' as const }),
         ...(options.skipExisting && { conflict: 'skip' as const }),
       }),

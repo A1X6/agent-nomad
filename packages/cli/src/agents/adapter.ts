@@ -1,3 +1,4 @@
+import type { SetupTranslator } from './portable.ts';
 import type { AgentId, SourceOs } from '@agentnomad/contracts';
 
 import type { Prompter, Reporter } from '../ui/prompter.ts';
@@ -383,6 +384,8 @@ export interface AgentAdapter {
   readonly optionalParts?: readonly OptionalPart[];
   /** The things a setup is made of, so the user can choose single ones; without it, all or nothing. */
   readonly items?: SetupItems;
+  /** Its half of a conversion to and from other agents; needs `items`. */
+  readonly translator?: SetupTranslator;
   /** What a setup always holds and never holds, for `--help` (T115). */
   readonly contents?: AgentContents;
   /**

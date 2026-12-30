@@ -28,6 +28,13 @@ export function parseAgentList(value: string): AgentId[] {
   return [...new Set(ids)];
 }
 
+/** `--from claude-code`: one agent id. */
+export function parseOneAgent(value: string): AgentId {
+  const [id, ...more] = parseAgentList(value);
+  if (id === undefined || more.length > 0) throw new InvalidArgumentError('Give one agent.');
+  return id;
+}
+
 /**
  * `--env-values GITHUB_TOKEN,NPM_TOKEN`, `all` or `none` (T115): validated variable names, in
  * order, without repeats.
