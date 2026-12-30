@@ -130,8 +130,8 @@ jobs:
           export E2E_CLI="$(npm root -g)/agentnomad/dist/agentnomad.js"
           pnpm --filter @agentnomad/e2e run e2e
 
-      # The real Codex opens a restored and a converted setup, against a stand-in model: no login and
-      # no network use beyond installing it. The version is the one the data file was reviewed for.
+      # The real Codex opens a restored and a converted setup, against a stand-in model and without
+      # a login. The version is the one the data file was reviewed for.
       - name: Setups in the real Codex
         if: matrix.node == '24'
         shell: bash
