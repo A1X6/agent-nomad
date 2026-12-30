@@ -5,6 +5,7 @@
 import * as z from 'zod';
 
 import { JsonObjectSchema, parseJsonWith, valueOrNull } from '../../system/json.ts';
+import { COMMAND_SETTINGS, SSH_HOST_COMMANDS_SETTING } from './reviewed-settings.ts';
 import { PACKAGE_RUNNERS, RUNTIME_COMMANDS } from './global-paths.ts';
 
 const HookSchema = z.looseObject({
@@ -84,9 +85,33 @@ interface SettingsCommand {
   readonly words: string[];
 }
 
+/** The command of a setting such as `apiKeyHelper`: a text, or `{ "command": … }`. */
+function commandOf(value: unknown): string | undefined {
+  const nested = HookCommandSchema.safeParse(value);
+  return typeof value === 'string' ? value : nested.success ? nested.data.command : undefined;
+}
+
+/** The settings with a command of their own, beside hooks and the status line, and what they run. */
+export function helperCommands(
+  settings: Readonly<Record<string, unknown>>,
+): { readonly key: string; readonly command: string }[] {
+  const hosts = settings[SSH_HOST_COMMANDS_SETTING];
+  return [
+    ...COMMAND_SETTINGS.map((key) => ({ key, value: settings[key] })),
+    ...(Array.isArray(hosts) ? (hosts as unknown[]) : []).map((value) => ({
+      key: SSH_HOST_COMMANDS_SETTING,
+      value,
+    })),
+  ].flatMap(({ key, value }) => {
+    const command = commandOf(value);
+    return command === undefined ? [] : [{ key, command }];
+  });
+}
+
 /**
- * Commands in a `settings.json` that run files: every hook, and the status line. A hook that
- * cannot be read is left out on its own (SEC-01).
+ * Commands in a `settings.json` that run files: every hook, the status line, and the settings
+ * with a command of their own (`apiKeyHelper`, `fileSuggestion`). A hook that cannot be read is
+ * left out on its own (SEC-01).
  */
 export function settingsCommands(settingsJson: string): SettingsCommand[] {
   const settings = parseSettings(settingsJson);
@@ -104,6 +129,9 @@ export function settingsCommands(settingsJson: string): SettingsCommand[] {
   const statusLine = HookCommandSchema.safeParse(settings['statusLine']);
   if (statusLine.success && statusLine.data.command !== undefined) {
     const command = statusLine.data.command;
+    commands.push({ text: command, words: commandWords(command) });
+  }
+  for (const { command } of helperCommands(settings)) {
     commands.push({ text: command, words: commandWords(command) });
   }
   return commands;

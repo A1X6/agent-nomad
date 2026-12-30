@@ -2,7 +2,14 @@ import { sameBytes } from '@agentnomad/contracts';
 import * as z from 'zod';
 
 import { isLoaderVariable } from '../../env/loader-variables.ts';
-import { JsonObjectSchema, parseJsonWith, strings, valueOrNull } from '../../system/json.ts';
+import {
+  JsonObjectSchema,
+  parseJsonWith,
+  strings,
+  valueOrNull,
+  isJsonObject,
+  settingsObject,
+} from '../../system/json.ts';
 import type { CollectedFile, ReviewedEntry, RunnableEntry } from '../adapter.ts';
 import { MCP_FILES, SETTINGS_FILES } from './env-files.ts';
 import {
@@ -15,7 +22,6 @@ import {
 import { CLAUDE_JSON_PROJECT_BUNDLE_PATH } from './project-paths.ts';
 import {
   AUTO_MODE_SETTING,
-  COMMAND_SETTINGS,
   isWatchedVariable,
   LOGIN_GATEWAY_SETTING,
   SSH_HOST_COMMANDS_SETTING,
@@ -26,6 +32,7 @@ import {
   commandsInSettings,
   commandText,
   commandWords,
+  helperCommands,
   hookItems,
   pathWords,
 } from './settings-commands.ts';
@@ -62,7 +69,9 @@ const LIST_LABELS =
   /^(hook |setting (permissions\.(allow|additionalDirectories)|sshHostCommands)$|approved \.mcp\.json server$)/;
 
 /** Folders whose Markdown files are skills, custom commands or subagents. */
-const MARKDOWN_FOLDERS = /^(\.claude\/)?(skills|commands|agents)\//;
+const MARKDOWN_FOLDERS = /^(\.claude\/)?(skills|commands|agents|scheduled-tasks)\//;
+/** The dev servers the desktop app starts for a project; the file may hold comments. */
+const DEV_SERVERS = '.claude/launch.json';
 
 const Command = z.looseObject({ command: z.string().optional() });
 
@@ -121,12 +130,10 @@ function settingsEntries(file: CollectedFile, json: Record<string, unknown>): Ru
   if (statusLine.success && statusLine.data.command !== undefined) {
     entries.push(entry(file.path, 'status line', statusLine.data.command));
   }
-  for (const key of COMMAND_SETTINGS) {
-    const value = json[key];
-    const nested = Command.safeParse(value);
-    const command =
-      typeof value === 'string' ? value : nested.success ? nested.data.command : undefined;
-    if (command !== undefined) entries.push(entry(file.path, `setting ${key}`, command));
+  for (const { key, command } of helperCommands(json)) {
+    if (key !== SSH_HOST_COMMANDS_SETTING) {
+      entries.push(entry(file.path, `setting ${key}`, command));
+    }
   }
   // One entry each, and one that cannot be read is shown as its JSON (SEC-01).
   const hosts = json[SSH_HOST_COMMANDS_SETTING];
@@ -225,6 +232,30 @@ function serverEntries(file: CollectedFile, servers: unknown): RunnableEntry[] {
  * stop Claude Code asking, MCP servers (the whole definition is compared), and skill,
  * command and subagent files with commands that run by themselves.
  */
+/** The dev servers of `launch.json`: `runtimeExecutable` with its arguments, or a Node `program`. */
+function devServerEntries(file: CollectedFile): RunnableEntry[] {
+  const configurations = settingsObject(file.content)?.['configurations'];
+  if (!Array.isArray(configurations)) {
+    return [unreadable(file.path, 'dev servers', new TextDecoder().decode(file.content))];
+  }
+  return (configurations as unknown[]).map((server) => {
+    if (!isJsonObject(server)) return unreadable(file.path, 'dev server', server);
+    const text = (key: string) => (typeof server[key] === 'string' ? server[key] : '');
+    const command = [
+      text('runtimeExecutable') || 'node',
+      ...strings(server['runtimeArgs']),
+      text('program'),
+      ...strings(server['args']),
+    ];
+    const env = isJsonObject(server['env']) ? Object.keys(server['env']) : [];
+    const shown = [
+      command.filter((word) => word !== '').join(' '),
+      ...(env.length > 0 ? [`(env: ${env.join(', ')})`] : []),
+    ].join('  ');
+    return entry(file.path, `dev server ${text('name')}`.trim(), shown, slashes(stable(server)));
+  });
+}
+
 function runnableEntries(files: readonly CollectedFile[]): RunnableEntry[] {
   const entries: RunnableEntry[] = [];
   for (const file of files) {
@@ -235,6 +266,10 @@ function runnableEntries(files: readonly CollectedFile[]): RunnableEntry[] {
       if (found.length > 0) {
         entries.push(entry(file.path, `${label} ${file.path}`, found.join(', '), stable(found)));
       }
+      continue;
+    }
+    if (file.path === DEV_SERVERS) {
+      entries.push(...devServerEntries(file));
       continue;
     }
     const json = SETTINGS_FILES.has(file.path) || MCP_FILES.has(file.path) ? parse(file) : null;

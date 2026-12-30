@@ -318,6 +318,25 @@ describe('what an OpenCode setup is made of', () => {
     expect(left.join()).toContain('it is outside the project');
   });
 
+  it('names a program of your own that a setting starts and no setup holds', async () => {
+    const one = pc('laptop');
+    await writeTestFile(join(one.home, 'mcp', 'server.js'), 'run');
+    await one.write('plugins/helper.js', 'run');
+    const [mine, saved] = [join(one.home, 'mcp', 'server.js'), one.file('plugins', 'helper.js')];
+    await one.write(
+      'opencode.json',
+      JSON.stringify({
+        mcp: { servers: { mine: { type: 'local', command: ['node', mine] } } },
+        formatter: { ok: { command: ['node', saved] } },
+      }),
+    );
+    const left: string[] = [];
+    await collect(one, false, left);
+    expect(left).toEqual([
+      'MCP server mine: it runs ~/mcp/server.js, which agentnomad does not save; have it on the other PC too',
+    ]);
+  });
+
   it('says what OpenCode reads from other places', async () => {
     const one = pc('laptop');
     const notices = async () => (await one.adapter.inspector?.notices('push'))?.join('\n') ?? '';

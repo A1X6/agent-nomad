@@ -21,6 +21,7 @@ import {
 import { SKIPPED_NAMES } from './global-paths.ts';
 import { onceEachScript, projectHookScripts, type SkippedScript } from './hook-scripts.ts';
 import { localMarketplaceFiles } from './local-marketplaces.ts';
+import { nameMcpPrograms } from './mcp-programs.ts';
 import { pluginFiles } from './plugins.ts';
 import {
   AUTO_MEMORY_BUNDLE_PREFIX,
@@ -212,6 +213,7 @@ export function createClaudeCodeProjectCollector(options: ProjectCollectorOption
       }
       const selected = await claudeJson(projectDir);
       if (selected) found.push(selected);
+      await nameMcpPrograms(found, { ...options, folder: projectDir }, collectOptions.onSkipped);
 
       const plugins = {
         baseDir: options.baseDir,

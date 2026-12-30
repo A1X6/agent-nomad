@@ -5,8 +5,14 @@ import { MAX_BUNDLE_BYTES } from '@agentnomad/contracts';
 import { formatSize } from '../../ui/format-size.ts';
 import type { CollectedFile, CollectOptions, Collector, ScopeTarget } from '../adapter.ts';
 import { pathsOf } from '../shared/detector-system.ts';
-import { createFileGatherer, uniqueByPath, type FileGatherer } from '../shared/file-gathering.ts';
+import {
+  bundlePathInside,
+  createFileGatherer,
+  uniqueByPath,
+  type FileGatherer,
+} from '../shared/file-gathering.ts';
 import { folderFiles } from '../shared/folder-files.ts';
+import { homeFilesIn, homeProgramReason } from '../shared/home-programs.ts';
 import type { ProgramCli } from '../shared/program-cli.ts';
 import {
   isNamed,
@@ -15,6 +21,7 @@ import {
   type NamedFolder,
   type PlaceContext,
 } from './named-files.ts';
+import { configIn, programsIn } from './opencode-config.ts';
 import { OPENCODE_PATHS as DATA } from './opencode-paths.data.ts';
 import { HOME_PREFIX, isDocument, isRefused, SKIPPED_NAMES } from './restore-rules.ts';
 
@@ -143,6 +150,29 @@ export function createOpencodeCollector(context: CollectorOptions): Collector {
     return more.filter((file) => allowed(file.path) && !isRefused(target.kind, file.path));
   }
 
+  /** Names each program of the user's own the settings start that this setup does not hold. */
+  async function namePrograms(
+    target: ScopeTarget,
+    found: readonly CollectedFile[],
+    onSkipped: (what: string, reason: string) => void,
+  ): Promise<void> {
+    const saved = new Set(found.map((file) => file.path));
+    const folder = target.kind === 'global' ? context.baseDir : target.projectDir;
+    for (const file of found) {
+      for (const { what, words } of programsIn(configIn(file) ?? {})) {
+        for (const { native, shown } of await homeFilesIn(words, context)) {
+          const inside = bundlePathInside(path, folder, native);
+          const inHome = bundlePathInside(path, context.homedir, native);
+          // One in the project is there on the other PC too.
+          if (inside !== null && (target.kind === 'project' || saved.has(inside))) continue;
+          if (inHome === null || !saved.has(HOME_PREFIX + inHome)) {
+            onSkipped(what, homeProgramReason(shown));
+          }
+        }
+      }
+    }
+  }
+
   return {
     async collect(target: ScopeTarget, options: CollectOptions) {
       const files = createFileGatherer(context.platform, {
@@ -166,7 +196,9 @@ export function createOpencodeCollector(context: CollectorOptions): Collector {
       const elsewhere = await named(target, found, files, (what, reason) =>
         options.onSkipped?.(what, reason),
       );
-      return uniqueByPath([...found, ...elsewhere]);
+      const all = uniqueByPath([...found, ...elsewhere]);
+      if (options.onSkipped) await namePrograms(target, all, options.onSkipped);
+      return all;
     },
   };
 }

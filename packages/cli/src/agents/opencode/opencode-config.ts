@@ -124,3 +124,27 @@ export const localReferences = (config: Record<string, unknown>): string[] =>
         : [];
     }),
   );
+
+/** The programs the settings start, each as its words: MCP servers, formatters and the like. */
+export function programsIn(
+  config: Record<string, unknown>,
+): { readonly what: string; readonly words: readonly string[] }[] {
+  const wordsOf = (item: unknown): readonly string[] => {
+    const command = isJsonObject(item) ? item['command'] : undefined;
+    return typeof command === 'string' ? command.split(/\s+/) : strings(command);
+  };
+  const named = (label: string, key: string) =>
+    Object.entries(objectIn(config[key])).map(([name, item]) => ({
+      what: `${label} ${name}`,
+      words: wordsOf(item),
+    }));
+  return [
+    ...mcpServersIn(config).map(({ name, server }) => ({
+      what: `MCP server ${name}`,
+      words: wordsOf(server),
+    })),
+    ...named('formatter', 'formatter'),
+    ...named('language server', 'lsp'),
+    ...named('token command', 'identities'),
+  ].filter(({ words }) => words.length > 0);
+}

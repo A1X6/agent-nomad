@@ -117,7 +117,7 @@ function homeDestination(
   if (TOOL_SETTINGS_BUNDLE_PATHS.has(bundlePath) || allowedScripts.has(bundlePath)) {
     return { kind: 'home', path: relative };
   }
-  return refused('no hook or status line in this setup runs it');
+  return refused('no hook, status line or other setting of this setup runs it');
 }
 
 /**
@@ -165,7 +165,7 @@ export function globalDestination(
   const allowed =
     GLOBAL_FILES.includes(path) || GLOBAL_FOLDER_PREFIXES.some((prefix) => path.startsWith(prefix));
   if (allowed || allowedScripts.has(path)) return { kind: 'target', path };
-  if (isScript(path)) return refused('no hook or status line in this setup runs it');
+  if (isScript(path)) return refused('no hook, status line or other setting of this setup runs it');
   return refused('not part of a Claude Code setup');
 }
 

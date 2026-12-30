@@ -24,6 +24,8 @@ import {
   PROGRAMS_BUNDLE_PATH,
   TOOL_SETTINGS_BUNDLE_PATHS,
 } from './global-paths.ts';
+import { hookScripts, projectHookScripts } from './hook-scripts.ts';
+import { helperCommands } from './settings-commands.ts';
 import { PLUGIN_DATA_PART } from './plugin-data.ts';
 import {
   AUTO_MEMORY_BUNDLE_PREFIX,
@@ -191,6 +193,49 @@ function splitSettings(
   }
 }
 
+/** Stand-ins for the folders of a PC, to resolve scripts in their portable form. */
+const HOME = '/home-folder';
+const PROJECT = '/project-folder';
+
+/**
+ * The scripts that a setting of its own runs (`apiKeyHelper`, `fileSuggestion`), with the things
+ * those settings are, so one never travels without the other. `byHooks`: hooks or the status
+ * line run it too.
+ */
+function helperScripts(
+  files: readonly CollectedFile[],
+): ReadonlyMap<string, { readonly things: Set<string>; byHooks: boolean }> {
+  const found = new Map<string, { readonly things: Set<string>; byHooks: boolean }>();
+  for (const file of files) {
+    const settings = isSettingsFile(file.path) ? parsed(file) : null;
+    if (settings === null) continue;
+    const helpers = new Set(helperCommands(settings).map(({ key }) => key));
+    const scriptsOf = (part: Record<string, unknown>) => {
+      const text = JSON.stringify(part).replaceAll('{{HOME}}', HOME);
+      return file.path.startsWith('.claude/')
+        ? projectHookScripts(text, { projectDir: PROJECT, platform: 'linux' })
+        : hookScripts(text, { homedir: HOME, baseDir: `${HOME}/.claude`, platform: 'linux' });
+    };
+    const others = Object.fromEntries(
+      Object.entries(settings).filter(([key]) => !helpers.has(key) || HOOK_SETTINGS.has(key)),
+    );
+    const hooked = new Set(scriptsOf(others).map((script) => script.bundlePath));
+    for (const key of helpers) {
+      if (HOOK_SETTINGS.has(key)) continue;
+      for (const { bundlePath } of scriptsOf({ [key]: settings[key] })) {
+        const known = found.get(bundlePath) ?? { things: new Set<string>(), byHooks: false };
+        known.things.add(`${settingsName(file.path)}/${key}`);
+        found.set(bundlePath, known);
+      }
+    }
+    for (const path of hooked) {
+      const known = found.get(path);
+      if (known !== undefined) known.byHooks = true;
+    }
+  }
+  return found;
+}
+
 /** The hooks and the status line of every settings file, with the scripts they run. */
 const addHooks = (file: CollectedFile, to: ItemBuilder<GroupId>) => {
   to.add(HOOKS_ITEM, 'basics', 'Hooks and status line, with their scripts', file, {
@@ -305,6 +350,8 @@ const ENTRY_FOLDERS: Readonly<Record<string, { group: GroupId; what: string }>> 
   agents: { group: 'skills', what: ' (agent)' },
   commands: { group: 'skills', what: ' (command)' },
   workflows: { group: 'skills', what: ' (workflow)' },
+  'scheduled-tasks': { group: 'skills', what: ' (scheduled task)' },
+  classifiers: { group: 'basics', what: ' (Claude Approvals classifier)' },
   rules: { group: 'basics', what: ' (rule)' },
   themes: { group: 'look', what: ' (theme)' },
   'output-styles': { group: 'look', what: ' (output style)' },
@@ -314,6 +361,9 @@ const ENTRY_FOLDERS: Readonly<Record<string, { group: GroupId; what: string }>> 
 const SINGLE_FILES: Readonly<Record<string, string>> = {
   'keybindings.json': 'Keyboard shortcuts',
   'loop.md': '/loop prompt',
+  'launch.json': 'Dev servers of the desktop app (launch.json)',
+  'approvals.yml': 'Claude Approvals rules (approvals.yml)',
+  'REVIEW.md': 'Code review instructions (REVIEW.md)',
 };
 
 /** The instruction files; anything they import is listed on its own. */
@@ -391,6 +441,8 @@ function addWholeFile(
     );
   } else if (INSTRUCTIONS.has(path)) {
     to.add(`instructions/${path}`, 'basics', `${path} (instructions)`, file);
+  } else if (/^(claude-security-guidance|security-patterns)\./.test(inside)) {
+    to.add('security-rules', 'basics', 'Rules of the security-guidance plugin', file);
   } else if (SINGLE_FILES[inside] !== undefined) {
     to.add(inside, 'basics', SINGLE_FILES[inside], file);
   } else if (
@@ -425,8 +477,16 @@ export const CLAUDE_CODE_ITEMS: SetupItems = {
     const plugins = new Map(
       skillsPluginFolders(files).map((folder) => [foldedName(folder.name), folder.mod]),
     );
+    const helpers = helperScripts(files);
     for (const file of files) {
-      if (!splitSharedFile(file, context, to)) addWholeFile(file, plugins, to);
+      if (splitSharedFile(file, context, to)) continue;
+      const helper = helpers.get(file.path);
+      // Its setting is a thing already, or comes later: the first `add` gives it its label.
+      for (const id of helper?.things ?? []) {
+        to.add(id, 'basics', id.slice(id.indexOf('/') + 1), file);
+      }
+      const inHooks = /^(\.claude\/)?hooks\//.test(file.path);
+      if (helper === undefined || helper.byHooks || inHooks) addWholeFile(file, plugins, to);
     }
     // A list with no entries at all still belongs to the setup.
     const split = to.items();
