@@ -1,7 +1,8 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, rm } from 'node:fs/promises';
+import { delimiter, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { expect, it } from 'vitest';
 
@@ -70,18 +71,21 @@ const RUN = [
   // The project is a bare `.git` folder.
   '--skip-git-repo-check',
   '--dangerously-bypass-hook-trust',
+  // Without a sandbox, only a rule of the setup can stop a command.
+  '--sandbox',
+  'danger-full-access',
 ];
 const SKILL = (name: string) => `---\nname: ${name}\ndescription: d\n---\nx`;
 const hookScript = (mark: string) =>
   `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(mark)}, 'ran');\n`;
 
-/** Runs Codex once: what it loaded, and that the forbidden command did not run. */
-async function open(pc: Pc, model: StandInModel): Promise<string> {
+/** Runs Codex once: what it loaded, and whether the command it tried did run. */
+async function open(pc: Pc, model: StandInModel, allowed = false): Promise<string> {
   await write(join(pc.project, 'victim.txt'), 'x');
   model.sent();
   const ran = ok(await codex(pc, ...RUN, 'hello'));
   expect(ran.stdout).toContain('stand-in-done');
-  expect(await read(join(pc.project, 'victim.txt'))).toBe('x');
+  expect(existsSync(join(pc.project, 'victim.txt'))).toBe(!allowed);
   const sent = model.sent();
   expect(sent).toMatch(/_output"/);
   return sent;
@@ -230,9 +234,76 @@ it.skipIf(!enabled)(
       // A command is a skill the model does not start by itself, so it is not told of it.
       expect(await read(at(three, '.codex/skills/save/SKILL.md'))).toContain('Save it');
       expect.soft(existsSync(join(three.project, 'converted-ran.txt'))).toBe(true);
+      // It was the converted rule that stopped the command: without it, nothing does.
+      await rm(at(three, '.codex/rules/converted.rules'));
+      await open(three, model, true);
     } finally {
       await Promise.all([one, two, three].map((pc) => pc.remove()));
       await Promise.all([server.close(), model.close()]);
+    }
+  },
+);
+
+it.skipIf(!enabled)(
+  'the real Codex installs the plugins of a restored setup',
+  { timeout: 240_000 },
+  async () => {
+    const server = await startLocalServer();
+    const options = { apiUrl: server.url, keychain: false };
+    const one = await newPc('real-plugins-1', options);
+    // A `codex` command first on the second PC's PATH, as npm installs it.
+    const bin = join(one.home, '..', 'bin');
+    const launcher = `"${process.execPath}" "${CODEX ?? ''}"`;
+    await write(join(bin, 'codex.cmd'), `@${launcher} %*\r\n`);
+    await write(join(bin, 'codex'), `#!/bin/sh\nexec ${launcher} "$@"\n`, true);
+    const path = [bin, process.env['PATH'] ?? process.env['Path'] ?? ''].join(delimiter);
+    const two = await newPc('real-plugins-2', { ...options, env: { PATH: path } });
+    try {
+      const source = join(one.home, 'plugins-repo');
+      await write(
+        join(source, '.agents', 'plugins', 'marketplace.json'),
+        JSON.stringify({
+          name: 'acme',
+          plugins: [
+            {
+              name: 'fmt',
+              source: { source: 'local', path: './plugins/fmt' },
+              policy: { installation: 'AVAILABLE', authentication: 'ON_INSTALL' },
+              category: 'Productivity',
+            },
+          ],
+        }),
+      );
+      const plugin = join(source, 'plugins', 'fmt');
+      await write(
+        join(plugin, '.codex-plugin', 'plugin.json'),
+        JSON.stringify({ name: 'fmt', version: '1.0.0', description: 'd', skills: './skills' }),
+      );
+      await write(join(plugin, 'skills', 'fmt', 'SKILL.md'), SKILL('plugin-skill'));
+      const git = (...args: string[]) => execFileSync('git', args, { cwd: source });
+      git('init', '-q');
+      git('add', '-A');
+      git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'x');
+
+      await write(at(one, '.codex/config.toml'), 'model = "a"\n');
+      const added = await codex(one, 'plugin', 'marketplace', 'add', pathToFileURL(source).href);
+      console.log('marketplace add', added);
+      console.log('plugin add', await codex(one, 'plugin', 'add', 'fmt@acme', '--json'));
+      console.log(await read(at(one, '.codex/config.toml')));
+      ok(await one.run(['register', ...LOGIN, '--yes'], stdin));
+      ok(await one.run(['push', '--agent', 'codex', '--global', '--yes']));
+      ok(await two.run(['login', ...LOGIN], stdin));
+      const pulled = ok(await two.run(['pull', '--agent', 'codex', '--global', ...YES]));
+      console.log(pulled.stdout, pulled.stderr);
+      const listed = ok(await codex(two, 'plugin', 'list', '--json')).stdout;
+      console.log(listed);
+      expect(pulled.stdout).toContain('Installed fmt@acme');
+      expect(existsSync(at(two, '.codex/plugins/cache/acme/fmt'))).toBe(true);
+      const again = ok(await two.run(['pull', '--agent', 'codex', '--global', ...YES]));
+      expect(again.stdout).not.toContain('Plugins to install');
+    } finally {
+      await Promise.all([one.remove(), two.remove()]);
+      await server.close();
     }
   },
 );
