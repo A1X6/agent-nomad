@@ -8,6 +8,7 @@ import {
   jsonFile,
   uniqueByPath,
 } from '../shared/file-gathering.ts';
+import type { ProgramCli } from '../shared/program-cli.ts';
 import {
   ACCOUNT_PLUGINS_PART,
   collectAccountPlugins,
@@ -40,7 +41,6 @@ import {
 import { hookScripts, onceEachScript, type SkippedScript } from './hook-scripts.ts';
 import { localMarketplaceFiles } from './local-marketplaces.ts';
 import { pluginDirFiles } from './plugin-dirs.ts';
-import type { ProgramCli } from './plugin-sync.ts';
 import { collectPluginData, PLUGIN_DATA_PART, restoredPluginIds } from './plugin-data.ts';
 import { pluginFiles } from './plugins.ts';
 import { collectMemoryFolder } from './project-collector.ts';

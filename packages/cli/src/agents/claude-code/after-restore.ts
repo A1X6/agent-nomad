@@ -1,5 +1,6 @@
 import type { AfterRestoreContext, RestorePlanContext } from '../adapter.ts';
 import { findExecutable, type ExecutableLookupSystem } from '../shared/detector-system.ts';
+import { createProgramCli, type ProgramCli } from '../shared/program-cli.ts';
 import { claudeConfigDir, findClaudeExecutable } from './detector.ts';
 import {
   PLUGIN_VERSIONS_BUNDLE_PATH,
@@ -7,13 +8,7 @@ import {
   PROGRAMS_BUNDLE_PATH,
 } from './global-paths.ts';
 import { explainPluginFailure, type ManagedSettings } from './managed-settings.ts';
-import {
-  askPluginSync,
-  createProgramCli,
-  installPlugins,
-  readCurrentPlugins,
-  type ProgramCli,
-} from './plugin-sync.ts';
+import { askPluginSync, installPlugins, readCurrentPlugins } from './plugin-sync.ts';
 import {
   readPluginVersions,
   readSavedPlugins,

@@ -23,7 +23,8 @@ import {
 } from './account-skills.ts';
 import { createClaudeCodeAfterRestore } from './after-restore.ts';
 import { sharedMemoryNote } from './auto-memory.ts';
-import { chatsNote, CHATS_GROUP, collectChats, planChats, type ChatsInput } from './chats.ts';
+import { CHATS_GROUP } from '../shared/saved-chats.ts';
+import { chatsNote, collectChats, planChats, type ChatsInput } from './chats.ts';
 import { CLAUDE_CODE_CONTENTS } from './claude-code-contents.data.ts';
 import { claudeJsonProjectNote, isClaudeJsonPath } from './claude-json-merge.ts';
 import { claudeConfigDir, createClaudeCodeDetector } from './detector.ts';

@@ -8,7 +8,7 @@ import { BundlePathSchema } from '@agentnomad/contracts';
 
 import { ENV_BUNDLE_PATH } from '../../env/env-section.ts';
 import { RESERVED_DIR } from '../adapter.ts';
-import { underFolder } from '../shared/bundle-paths.ts';
+import { extensionOf, underFolder } from '../shared/bundle-paths.ts';
 import { isChatPath } from './chats.ts';
 import {
   ACCOUNT_PLUGINS_PREFIX,
@@ -27,7 +27,6 @@ import {
   PLUGINS_BUNDLE_PATH,
   PROGRAMS_BUNDLE_PATH,
   homePathProblem,
-  extensionOf,
   isScript,
   TOOL_SETTINGS_BUNDLE_PATHS,
 } from './global-paths.ts';

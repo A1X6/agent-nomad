@@ -1,9 +1,9 @@
-name: Claude Code drift check
+name: Agent drift check
 
-# T41: every week, compare the Claude Code paths data file with the newest Claude Code
-# (its .claude directory docs, what a fresh install creates, and its changelog since the
-# version the data file was reviewed against). Findings go into one open GitHub issue
-# labelled `drift`; nothing is filed when there is nothing to do. A broken check fails the
+# T41: every week, compare each agent's data file with that agent's newest version: its docs,
+# what a fresh install creates, its settings, and its release notes since the version the data
+# file was reviewed against. Findings go into one open GitHub issue per agent, labelled `drift`
+# (Claude Code) or `drift-opencode`; nothing is filed when there is nothing to do. A broken check fails the
 # run, so GitHub emails the owner.
 on:
   schedule:
@@ -22,6 +22,7 @@ on:
       - 'packages/cli/scripts/drift/**'
       - 'packages/cli/src/agents/claude-code/claude-code-paths.data.ts'
       - 'packages/cli/src/agents/claude-code/reviewed-settings.ts'
+      - 'packages/cli/src/agents/opencode/opencode-paths.data.ts'
       - 'packages/cli/src/agents/notices.ts'
 
 permissions:
@@ -32,31 +33,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Runs the newest Claude Code with no write permissions and no secrets, in an empty home.
+  # Runs the newest version of each agent with no write permissions and no secrets, in an empty home.
   fresh-install:
-    name: fresh Claude Code
+    name: fresh ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-    outputs:
-      version: ${{ steps.install.outputs.version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - agent: claude-code
+            name: Claude Code
+            package: '@anthropic-ai/claude-code'
+          - agent: opencode
+            name: OpenCode
+            package: '@opencode/cli'
     steps:
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '24'
 
-      - name: Install the newest Claude Code
-        id: install
+      - name: Install the newest version
+        env:
+          PACKAGE: ${{ matrix.package }}
         run: |
-          npm install -g @anthropic-ai/claude-code@latest
+          mkdir -p "$RUNNER_TEMP/fresh"
+          npm install -g "$PACKAGE@latest"
           # The version that was installed and is run below, not a second registry lookup (T48).
-          version="$(npm ls -g --depth=0 --json @anthropic-ai/claude-code | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).dependencies['@anthropic-ai/claude-code'].version")"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Claude Code $version"
+          npm ls -g --depth=0 --json "$PACKAGE" \
+            | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).dependencies[process.env.PACKAGE].version" \
+            | tee "$RUNNER_TEMP/fresh/version.txt"
 
-      - name: Run it in an empty home and config folder
+      - name: Run Claude Code in an empty home and config folder
+        if: matrix.agent == 'claude-code'
         run: |
           export HOME="$RUNNER_TEMP/home" CLAUDE_CONFIG_DIR="$RUNNER_TEMP/claude"
           mkdir -p "$HOME" "$CLAUDE_CONFIG_DIR"
@@ -64,24 +76,49 @@ jobs:
           claude --version
           timeout 60 claude doctor < /dev/null || true
           timeout 60 claude -p hello < /dev/null || true
-          ls -A "$CLAUDE_CONFIG_DIR" | tee "$RUNNER_TEMP/fresh-entries.txt"
+          ls -A "$CLAUDE_CONFIG_DIR" | tee "$RUNNER_TEMP/fresh/entries.txt"
+
+      - name: Run OpenCode in an empty home
+        if: matrix.agent == 'opencode'
+        run: |
+          export HOME="$RUNNER_TEMP/home"
+          unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME
+          mkdir -p "$HOME"
+          opencode --version
+          timeout 60 opencode debug config < /dev/null || true
+          timeout 60 opencode debug agents < /dev/null || true
+          timeout 60 opencode run hello < /dev/null || true
+          mkdir -p "$HOME/.config/opencode"
+          ls -A "$HOME/.config/opencode" | tee "$RUNNER_TEMP/fresh/entries.txt"
 
       - name: Keep the listing
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: fresh-entries
-          path: ${{ runner.temp }}/fresh-entries.txt
+          name: fresh-${{ matrix.agent }}
+          path: ${{ runner.temp }}/fresh/
           retention-days: 7
           if-no-files-found: error
 
   report:
-    name: compare and report
+    name: compare and report (${{ matrix.name }})
     needs: fresh-install
+    # One agent's failed install must not hide the other's report: its own download step fails.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
       issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - agent: claude-code
+            name: Claude Code
+            label: drift
+          - agent: opencode
+            name: OpenCode
+            label: drift-opencode
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,16 +141,20 @@ jobs:
       - name: Get the fresh-install listing
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          name: fresh-entries
-          path: ${{ runner.temp }}
+          name: fresh-${{ matrix.agent }}
+          path: ${{ runner.temp }}/fresh
 
       - name: Compare with the data file
         id: check
         env:
-          DRIFT_LATEST: ${{ needs.fresh-install.outputs.version }}
-          DRIFT_FRESH_ENTRIES: ${{ runner.temp }}/fresh-entries.txt
+          AGENT: ${{ matrix.agent }}
+          GH_TOKEN: ${{ github.token }}
+          DRIFT_FRESH_ENTRIES: ${{ runner.temp }}/fresh/entries.txt
           DRIFT_OUT: ${{ runner.temp }}/report.md
-        run: node --experimental-strip-types packages/cli/scripts/drift/check-claude-code.ts
+        run: |
+          DRIFT_LATEST="$(cat "$RUNNER_TEMP/fresh/version.txt")"
+          export DRIFT_LATEST
+          node --experimental-strip-types "packages/cli/scripts/drift/check-$AGENT.ts"
 
       # One open issue at a time: created once, then updated (with a comment) only when the
       # report changes. The report holds no run link, so an unchanged report is not edited; the
@@ -125,21 +166,23 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           LATEST: ${{ steps.check.outputs.latest }}
+          NAME: ${{ matrix.name }}
+          LABEL: ${{ matrix.label }}
           TEST: ${{ inputs.test == true }}
           REPORT: ${{ runner.temp }}/report.md
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          title="Claude Code drift: $LATEST"
-          label="drift"
-          if [ "$TEST" = "true" ]; then title="[TEST] $title"; label="drift-test"; fi
-          gh label create "$label" --color FBCA04 --description "Claude Code drift check (T41)" --force
+          title="$NAME drift: $LATEST"
+          label="$LABEL"
+          if [ "$TEST" = "true" ]; then title="[TEST] $title"; label="$LABEL-test"; fi
+          gh label create "$label" --color FBCA04 --description "$NAME drift check (T41)" --force
           number="$(gh issue list --label "$label" --state open --json number --jq '.[0].number // empty')"
           if [ -z "$number" ]; then
             url="$(gh issue create --title "$title" --label "$label" --body-file "$REPORT")"
-            gh issue comment "$url" --body "Found for Claude Code $LATEST by $RUN_URL"
+            gh issue comment "$url" --body "Found for $NAME $LATEST by $RUN_URL"
           elif [ "$(gh issue view "$number" --json body --jq .body)" != "$(cat "$REPORT")" ]; then
             gh issue edit "$number" --title "$title" --body-file "$REPORT"
-            gh issue comment "$number" --body "Updated for Claude Code $LATEST by $RUN_URL"
+            gh issue comment "$number" --body "Updated for $NAME $LATEST by $RUN_URL"
           else
             echo "Issue #$number already has this report."
           fi

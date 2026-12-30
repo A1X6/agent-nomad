@@ -8,6 +8,7 @@ import {
   jsonFile,
   uniqueByPath,
 } from '../shared/file-gathering.ts';
+import type { ProgramCli } from '../shared/program-cli.ts';
 import { findAutoMemory, repositoryRoot } from './auto-memory.ts';
 import { claudeJsonFileOf, projectClaudeJson, readClaudeJsonFile } from './claude-json-merge.ts';
 import {
@@ -20,7 +21,6 @@ import {
 import { SKIPPED_NAMES } from './global-paths.ts';
 import { onceEachScript, projectHookScripts, type SkippedScript } from './hook-scripts.ts';
 import { localMarketplaceFiles } from './local-marketplaces.ts';
-import type { ProgramCli } from './plugin-sync.ts';
 import { pluginFiles } from './plugins.ts';
 import {
   AUTO_MEMORY_BUNDLE_PREFIX,

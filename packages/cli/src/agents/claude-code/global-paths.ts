@@ -3,7 +3,12 @@
  * the paths data file (T32); this module only gives them names and fast lookups.
  */
 import { RESERVED_DIR, type CollectedFile } from '../adapter.ts';
-import { inHomeFolder, isSensitiveHomePath } from '../shared/bundle-paths.ts';
+import {
+  extensionOf,
+  inHomeFolder,
+  isSensitiveHomePath,
+  startsWithShebang,
+} from '../shared/bundle-paths.ts';
 import { CLAUDE_CODE_PATHS as DATA, settingsFilesIn } from './claude-code-paths.data.ts';
 
 /** Single files in the base folder. */
@@ -75,15 +80,8 @@ export const HOME_SCRIPTS_PREFIX = `${RESERVED_DIR}/home/`;
 /** A hook argument is only taken as a script with one of these extensions. */
 export const SCRIPT_EXTENSIONS: ReadonlySet<string> = new Set(DATA.scriptExtensions);
 
-/** `hooks/check.SH` → `.sh`; `''` when the name has no extension. */
-export const extensionOf = (path: string) => /(\.[^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? '';
-
 /** Has one of the script extensions above. */
 export const isScript = (path: string) => SCRIPT_EXTENSIONS.has(extensionOf(path));
-
-/** Content that starts with `#!`, which a shell runs as a program with the executable bit. */
-export const startsWithShebang = (content: Uint8Array): boolean =>
-  content[0] === 0x23 && content[1] === 0x21;
 
 /** A file that can run: a script extension, the executable bit or a `#!` first line. */
 export const canRun = (file: CollectedFile): boolean =>

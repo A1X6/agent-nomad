@@ -12,9 +12,9 @@ import {
   docsTopLevelNames,
   driftReport,
   knownTopLevelNames,
-  inert,
   reportMarkdown,
 } from '../scripts/drift/drift.ts';
+import { inert } from '../scripts/drift/report.ts';
 import { CLAUDE_CODE_PATHS } from '../src/index.ts';
 import { WATCHED_SETTINGS } from '../src/agents/claude-code/reviewed-settings.ts';
 

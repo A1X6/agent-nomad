@@ -4,7 +4,7 @@
 [![CI](https://github.com/A1X6/agent-nomad/actions/workflows/ci.yml/badge.svg)](https://github.com/A1X6/agent-nomad/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**Move your Claude Code setup to a new PC with one command.** Save your settings,
+**Move your Claude Code or OpenCode setup to a new PC with one command.** Save your settings,
 instructions, skills, subagents, commands, hooks, MCP servers and plugins from one machine
 and restore them on another, on macOS, Linux and Windows. It is encrypted on your PC first:
 the server can never read it.
@@ -25,7 +25,7 @@ agentnomad login
 agentnomad pull
 ```
 
-> **Status:** 1.0 supports Claude Code. More agents are next: see the [roadmap](#roadmap).
+> **Works with:** Claude Code and OpenCode 2. More agents are next: see the [roadmap](#roadmap).
 
 > **Feedback welcome!** Tried it? Tell me what broke or what you missed in
 > [Issues](https://github.com/A1X6/agent-nomad/issues/new/choose), or ask and share ideas in
@@ -63,6 +63,8 @@ new PC, and shows you anything that would run programs before writing it.
 - **Everything, or just one thing.** Save or restore the whole setup, or choose from a list:
   one skill, one MCP server, one plugin, one setting. Adding or removing one leaves the rest of
   the saved copy as it is.
+- **More than one agent.** Claude Code and OpenCode are saved side by side on one account; push
+  and pull ask which, or name them with `--agent claude-code,opencode`.
 - **Works across operating systems.** Home paths are rewritten for the other PC, line
   endings and permissions are fixed per OS, and hooks that only run on the other OS are
   flagged.
@@ -276,6 +278,32 @@ your user settings names one folder for every project, the global setup saves th
 and pull puts it back in the folder your user settings name. When one pull restores the global
 setup and a project that both hold the same note, the project's copy wins.
 
+### OpenCode
+
+|                                   | Synced                                                                                                                                                       | Never synced                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| **Global** (`~/.config/opencode`) | `opencode.json` and `opencode.jsonc` (settings and MCP servers), `AGENTS.md`, `cli.json`, `agents/`, `commands/`, `skills/`, `plugins/`, `tools/`, `themes/` | Logins, the service password (`service.json`), the session database, caches |
+| **Project**                       | `AGENTS.md`, `opencode.json` and `opencode.jsonc`, `.opencode/` settings and folders                                                                         | Your code, `.env`, `.git`, `node_modules`                                   |
+| **Named by your settings**        | Text files your instructions setting names                                                                                                                   | Files that `{file:…}` references name                                       |
+| **Opt-in**                        | Values of the variables `{env:NAME}` names (`--env-values`); past chats of a project, each one you pick                                                      |                                                                             |
+
+agentnomad supports OpenCode 2 (checked on 2.7.0); the folder names version 1 used
+(`agent/`, `command/`, `mode/`, `plugin/`) are taken too. `XDG_CONFIG_HOME` is respected.
+
+- **Comments stay.** Merging into `opencode.jsonc`, or adding and removing single things in the
+  saved copy, changes only the values that differ.
+- **Plugins** listed in your settings are installed by OpenCode itself when it starts; your own
+  plugin files in `plugins/` are saved as they are, without their `node_modules`.
+- **Before it writes, pull shows** what would run or open something: MCP servers, plugins and
+  tools, formatters, language servers, commands with `` !`…` `` blocks, token commands,
+  provider packages and addresses, permissions, automatic sharing, and what OpenCode downloads by
+  itself (skills, instructions and references from the web).
+- **Chats** belong to a project, as in OpenCode. A pulled chat goes on where it stopped. OpenCode
+  never adds to a chat it already has, so one that went on elsewhere is replaced only when you
+  answer Overwrite; yours is kept as a backup file next to your settings.
+- **Not saved:** `skills` folders elsewhere and patterns in `instructions`; push names each one.
+- **Sign in again** on the other PC: provider logins and MCP sign-ins are never saved.
+
 ### Files your `CLAUDE.md` imports
 
 A `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or rule file can pull in other files with
@@ -400,7 +428,7 @@ Details: [SECURITY.md](SECURITY.md) and the [threat model](docs/security/threat-
 | Stage    | What                                                                                                                                                                                          | Status          |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | **v1**   | Claude Code on macOS, Linux and Windows: global and project setups, plugins, memory, secrets, scripting, cross-OS tests, security review                                                      | Released as 1.0 |
-| **v1.x** | More agents: OpenAI Codex CLI, Google Gemini CLI, OpenCode, Cursor, Claude Desktop and others                                                                                                 | Next            |
+| **v1.x** | More agents: OpenCode is here; next OpenAI Codex CLI, Google Gemini CLI, Cursor, Claude Desktop and others                                                                                    | Started         |
 | **v1.x** | Data-only agents: support a simple agent with a data file, no code                                                                                                                            | Planned         |
 | **v1.x** | claude.ai account items: your own skills and the plugins you uploaded are saved; connectors next                                                                                              | Started         |
 | **v2**   | **One setup, every agent:** turn your Claude Code setup into a Codex, Gemini CLI, OpenCode or Cursor setup (instructions, skills, MCP servers, commands), with a preview of what carries over | Planned         |

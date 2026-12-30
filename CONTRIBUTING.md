@@ -231,7 +231,7 @@ open, such as a chat or an option letter from a discussion.
 
 `dev` is released to `main` when a set of changes is ready.
 
-## Keeping up with Claude Code
+## Keeping up with the agents
 
 Every Monday, `.github/workflows/drift-check.yml` compares the Claude Code paths data file
 (`packages/cli/src/agents/claude-code/claude-code-paths.data.ts`) with the newest Claude Code
@@ -240,6 +240,11 @@ sort each new name into `neverSynced`, `knownState` or a synced list (never sync
 history, caches or machine state), read the listed changelog entries, set `reviewedVersion`
 to the version in the issue, and run `pnpm check`. Run the check locally with
 `node --experimental-strip-types packages/cli/scripts/drift/check-claude-code.ts`.
+
+The same workflow checks OpenCode (label `drift-opencode`, data file
+`packages/cli/src/agents/opencode/opencode-paths.data.ts`, script `check-opencode.ts`). It also
+reports every new setting: read what it does, add it to `command-review.ts` when it runs
+something, sends data elsewhere or loosens permissions, and then to `reviewedSettings`.
 
 ## Releases
 

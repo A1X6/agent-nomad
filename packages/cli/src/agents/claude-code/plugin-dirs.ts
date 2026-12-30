@@ -14,6 +14,7 @@ import type { CollectedFile, ConflictResolver, RestoreReport } from '../adapter.
 import { jsonFile } from '../shared/file-gathering.ts';
 import { foldedName, foldsNames } from '../shared/bundle-paths.ts';
 import { pathsOf } from '../shared/detector-system.ts';
+import type { ProgramCli } from '../shared/program-cli.ts';
 import { PLUGIN_DIRS_PREFIX } from './global-paths.ts';
 import {
   askFolderConflicts,
@@ -34,7 +35,6 @@ import {
   type PluginFolderToReview,
   type PluginValidator,
 } from './plugin-review.ts';
-import type { ProgramCli } from './plugin-sync.ts';
 import { MarketplaceNameSchema } from './plugins.ts';
 import { PLUGIN_DIRS_VARIABLE } from './reviewed-settings.ts';
 import { PLUGIN_HOOKS, PLUGIN_MANIFEST, samePluginPath } from './skills-dir-plugins.ts';

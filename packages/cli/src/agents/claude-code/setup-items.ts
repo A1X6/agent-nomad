@@ -1,19 +1,11 @@
-import { hasUnsafeNumber } from '@agentnomad/core';
-
-import {
-  isJsonObject,
-  joinJsonParts,
-  JsonObjectSchema,
-  parseJsonWith,
-  strings,
-  valueOrNull,
-} from '../../system/json.ts';
-import type { CollectedFile, ItemGroup, SetupItem, SetupItems } from '../adapter.ts';
+import { isJsonObject, strings } from '../../system/json.ts';
+import type { CollectedFile, ItemGroup, SetupItems } from '../adapter.ts';
 import { foldedName, underFolder } from '../shared/bundle-paths.ts';
-import { jsonFile } from '../shared/file-gathering.ts';
+import { byLabel, ItemBuilder, parsed, partOf, withoutExtension } from '../shared/item-builder.ts';
 import { ACCOUNT_PLUGINS_PART } from './account-plugins.ts';
 import { ACCOUNT_SKILLS_PART } from './account-skills.ts';
-import { byProjectAndDate, chatItem, CHATS_GROUP, isChatPath } from './chats.ts';
+import { CHATS_GROUP } from '../shared/saved-chats.ts';
+import { byProjectAndDate, chatItem, isChatPath } from './chats.ts';
 import { CLAUDE_CODE_PATHS as DATA } from './claude-code-paths.data.ts';
 import { isImportDocument } from './claude-md-imports.ts';
 import {
@@ -79,72 +71,6 @@ const BUILT_IN_MARKETPLACE = 'builtin';
 
 /** `.mcp.json` approvals of a project, each a list of server names. */
 const APPROVAL_KEYS = ['enabledMcpjsonServers', 'disabledMcpjsonServers'] as const;
-
-/**
- * The file as a JSON object, or `null` when it is none or holds a number JSON cannot keep: such
- * a file is one thing, as taking a part of it would write the number back changed.
- */
-function parsed(file: CollectedFile): Record<string, unknown> | null {
-  const value = valueOrNull(parseJsonWith(JsonObjectSchema, file.content));
-  return value === null || hasUnsafeNumber(value) ? null : value;
-}
-
-/** `foo.md` → `foo`; a folder's name stays. */
-const withoutExtension = (name: string) => name.replace(/\.(md|json|js|ts|mjs)$/i, '');
-
-/** Collects the parts of each thing, in the order first seen. */
-class ItemBuilder {
-  readonly #items = new Map<
-    string,
-    { group: GroupId; label: string; part?: string; files: CollectedFile[] }
-  >();
-
-  add(
-    id: string,
-    group: GroupId,
-    label: string,
-    file: CollectedFile,
-    options: { readonly part?: string; readonly relabel?: boolean } = {},
-  ): void {
-    const known = this.#items.get(id);
-    if (known === undefined) {
-      this.#items.set(id, {
-        group,
-        label,
-        files: [file],
-        ...(options.part !== undefined && { part: options.part }),
-      });
-      return;
-    }
-    if (options.relabel === true) known.label = label;
-    // Two parts of one file for the same thing (its on/off setting and its answers) are one.
-    const index = known.files.findIndex((entry) => entry.path === file.path);
-    const before = known.files[index];
-    if (before === undefined) known.files.push(file);
-    else known.files[index] = joinParts(before, file);
-  }
-
-  items(): SetupItem[] {
-    return [...this.#items].map(([id, item]) => ({
-      id,
-      ...item,
-      ...(id === HOOKS_ITEM && { osSpecific: true }),
-    }));
-  }
-}
-
-/** Two parts of one JSON file put together; a file that is no JSON object stays as it is. */
-function joinParts(a: CollectedFile, b: CollectedFile): CollectedFile {
-  const [first, second] = [parsed(a), parsed(b)];
-  if (first === null || second === null) return a;
-  return { ...a, content: jsonFile(a.path, joinJsonParts(first, second)).content };
-}
-
-/** A part of the JSON file `whole`: an object with only these entries. */
-const partOf = (whole: CollectedFile, value: Record<string, unknown>): CollectedFile => ({
-  ...whole,
-  content: jsonFile(whole.path, value).content,
-});
 
 const marketplaceOf = (pluginId: string) => pluginId.split('@')[1] ?? '';
 
@@ -225,7 +151,11 @@ const settingsName = (path: string) =>
   path.endsWith('settings.local.json') ? 'settings.local' : 'settings';
 
 /** Each key of a settings file is a thing of its own, except the ones that belong together. */
-function splitSettings(file: CollectedFile, context: PluginContext, to: ItemBuilder): void {
+function splitSettings(
+  file: CollectedFile,
+  context: PluginContext,
+  to: ItemBuilder<GroupId>,
+): void {
   const settings = parsed(file);
   const name = settingsName(file.path);
   const personal = name === 'settings.local' ? ' (settings.local.json)' : '';
@@ -262,12 +192,18 @@ function splitSettings(file: CollectedFile, context: PluginContext, to: ItemBuil
 }
 
 /** The hooks and the status line of every settings file, with the scripts they run. */
-const addHooks = (file: CollectedFile, to: ItemBuilder) => {
-  to.add(HOOKS_ITEM, 'basics', 'Hooks and status line, with their scripts', file);
+const addHooks = (file: CollectedFile, to: ItemBuilder<GroupId>) => {
+  to.add(HOOKS_ITEM, 'basics', 'Hooks and status line, with their scripts', file, {
+    osSpecific: true,
+  });
 };
 
 /** `.agentnomad/plugins.json` and the versions: each plugin with its marketplace. */
-function splitPluginList(file: CollectedFile, context: PluginContext, to: ItemBuilder): void {
+function splitPluginList(
+  file: CollectedFile,
+  context: PluginContext,
+  to: ItemBuilder<GroupId>,
+): void {
   const saved = parsed(file);
   if (saved === null) {
     to.add('plugins/list', 'plugins', 'Plugin list', file);
@@ -315,7 +251,7 @@ function splitServers(
   file: CollectedFile,
   prefix: string,
   suffix: string,
-  to: ItemBuilder,
+  to: ItemBuilder<GroupId>,
   other: (key: string, value: unknown) => void,
 ): void {
   for (const [key, value] of Object.entries(parsed(file) ?? {})) {
@@ -332,7 +268,11 @@ function splitServers(
 }
 
 /** The files that hold a part of several things; `false`: not one of them. */
-function splitSharedFile(file: CollectedFile, context: PluginContext, to: ItemBuilder): boolean {
+function splitSharedFile(
+  file: CollectedFile,
+  context: PluginContext,
+  to: ItemBuilder<GroupId>,
+): boolean {
   if (isSettingsFile(file.path)) splitSettings(file, context, to);
   else if (file.path === PLUGINS_BUNDLE_PATH || file.path === PLUGIN_VERSIONS_BUNDLE_PATH)
     splitPluginList(file, context, to);
@@ -392,7 +332,7 @@ const entryAfter = (path: string, prefix: string) => path.slice(prefix.length).s
 function addWholeFile(
   file: CollectedFile,
   plugins: ReadonlyMap<string, boolean>,
-  to: ItemBuilder,
+  to: ItemBuilder<GroupId>,
 ): void {
   const { path } = file;
   // A project keeps in `.claude/` what a global setup has in its base folder.
@@ -480,7 +420,7 @@ export const CLAUDE_CODE_ITEMS: SetupItems = {
       (file) => !underFolder(file.path, REMOVED_SKILLS) && !isChatPath(file.path),
     );
     const chats = all.filter((file) => isChatPath(file.path)).map(chatItem);
-    const to = new ItemBuilder();
+    const to = new ItemBuilder<GroupId>();
     const context = pluginContext(files);
     const plugins = new Map(
       skillsPluginFolders(files).map((folder) => [foldedName(folder.name), folder.mod]),
@@ -494,10 +434,6 @@ export const CLAUDE_CODE_ITEMS: SetupItems = {
     for (const file of files) {
       if (!covered.has(file.path)) to.add(`files/${file.path}`, 'basics', file.path, file);
     }
-    const label = ({ label: name }: SetupItem) => name.toLowerCase();
-    return [
-      ...to.items().sort((a, b) => (label(a) < label(b) ? -1 : label(a) > label(b) ? 1 : 0)),
-      ...chats.sort(byProjectAndDate),
-    ];
+    return [...to.items().sort(byLabel), ...chats.sort(byProjectAndDate)];
   },
 };

@@ -1,15 +1,15 @@
 import { sameBytes, type BundleFile } from '@agentnomad/contracts';
-import { hasUnsafeNumber } from '@agentnomad/core';
+import { editJsonText, hasUnsafeNumber } from '@agentnomad/core';
 
 import type { CollectedFile, ItemGroup, SetupItem, SetupItems } from '../agents/adapter.ts';
 import { ENV_BUNDLE_PATH, envSectionFile, parseEnvSection } from '../env/env-section.ts';
 import { toBundleFiles, rawFiles } from '../push/bundle-files.ts';
 import {
   canonicalJson,
+  holdsComments,
+  isJsonObject,
   joinJsonParts,
-  JsonObjectSchema,
-  parseJsonWith,
-  valueOrNull,
+  settingsObject,
 } from '../system/json.ts';
 
 /*
@@ -78,7 +78,7 @@ export const holdsPicked = (rules: SetupItems, files: readonly CollectedFile[]):
 
 /** The file as a JSON object; `null` also when writing it back would change a number in it. */
 function jsonObjectIn(file: CollectedFile): Record<string, unknown> | null {
-  const value = valueOrNull(parseJsonWith(JsonObjectSchema, file.content));
+  const value = settingsObject(file.content);
   return value === null || hasUnsafeNumber(value) ? null : value;
 }
 
@@ -97,6 +97,17 @@ export function sameFiles(a: readonly CollectedFile[], b: readonly CollectedFile
     const other = byPath.get(file.path);
     return other !== undefined && sameContent(file, other);
   });
+}
+
+/**
+ * The text of a joined file: `whole` changed to say `joined` when it holds comments, so they
+ * stay; plain JSON is written anew.
+ */
+function jsonTextFor(whole: CollectedFile | undefined, joined: unknown): string {
+  const text = whole === undefined ? '' : new TextDecoder().decode(whole.content);
+  const plain = `${JSON.stringify(joined, null, 2)}\n`;
+  if (!isJsonObject(joined) || !holdsComments(text)) return plain;
+  return editJsonText(text, joined) ?? plain;
 }
 
 /** One copy and the ids of the things to take from it. */
@@ -136,12 +147,8 @@ export function joinSetups(takings: readonly Taking[]): CollectedFile[] {
       (before, value, index) => (index === 0 ? value : joinJsonParts(before, value)),
       null,
     );
-    return [
-      {
-        ...first.file,
-        content: new TextEncoder().encode(`${JSON.stringify(joined, null, 2)}\n`),
-      },
-    ];
+    const whole = takings[copy]?.from.files.find((file) => file.path === path);
+    return [{ ...first.file, content: new TextEncoder().encode(jsonTextFor(whole, joined)) }];
   });
 }
 

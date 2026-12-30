@@ -20,6 +20,7 @@ import {
   LOGIN_GATEWAY_SETTING,
   SSH_HOST_COMMANDS_SETTING,
 } from './reviewed-settings.ts';
+import { entry, newOrChanged, slashes, stable, unreadable } from '../shared/review.ts';
 import { runnableInMarkdown } from './runnable-markdown.ts';
 import {
   commandsInSettings,
@@ -66,33 +67,6 @@ const MARKDOWN_FOLDERS = /^(\.claude\/)?(skills|commands|agents)\//;
 const Command = z.looseObject({ command: z.string().optional() });
 
 const parse = (file: CollectedFile) => valueOrNull(parseJsonWith(JsonObjectSchema, file.content));
-
-/** JSON with sorted keys, so two copies of the same object compare equal. */
-function stable(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
-  if (typeof value === 'object' && value !== null) {
-    const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-
-/** Restored paths use forward slashes on Windows (T10), existing ones often backslashes. */
-const slashes = (command: string) => command.replace(/\\/g, '/');
-
-const entry = (file: string, label: string, command: string, identity = slashes(command)) => ({
-  file,
-  label,
-  command,
-  identity,
-});
-
-/**
- * A part of a file that cannot be read as Claude Code expects (SEC-01): shown as its JSON,
- * so pull still asks about it instead of leaving it out of the review.
- */
-const unreadable = (file: string, label: string, value: unknown) =>
-  entry(file, `${label} (unreadable)`, stable(value), stable(value));
 
 /**
  * An MCP server as shown: what runs or where it connects, plus what else it carries. Also an
@@ -328,26 +302,10 @@ export function reviewRunnable(
 ): ReviewedEntry[] {
   const here = runnableEntries(current);
   const entries = runnableEntries(incoming);
-  // Lookup tables, not a search per entry or file: a setup may hold thousands (PERF-01).
-  const hereLabels = new Map<string, Set<string>>();
-  for (const existing of here) {
-    const identities = hereLabels.get(existing.label) ?? new Set<string>();
-    identities.add(existing.identity);
-    hereLabels.set(existing.label, identities);
-  }
+  const commands = newOrChanged(entries, here, (label) => LIST_LABELS.test(label));
   const currentByPath = new Map(current.map((file) => [file.path, file]));
-  const commands: ReviewedEntry[] = entries
-    .filter((item) => hereLabels.get(item.label)?.has(item.identity) !== true)
-    .map((item) => ({
-      ...item,
-      // A named entry (not one of a list) that is here with another definition is a change.
-      change:
-        !LIST_LABELS.test(item.label) && hereLabels.has(item.label)
-          ? ('changed' as const)
-          : ('new' as const),
-    }));
 
-  const newOrChanged = (file: CollectedFile) => {
+  const changeOf = (file: CollectedFile) => {
     const existing = currentByPath.get(file.path);
     if (existing && sameBytes(existing.content, file.content)) return null;
     return existing ? ('changed' as const) : ('new' as const);
@@ -361,7 +319,7 @@ export function reviewRunnable(
     ...[...entries, ...here].map((item) => commandWords(item.command)),
     ...settingsRuns,
   ]).flatMap((file) => {
-    const change = newOrChanged(file);
+    const change = changeOf(file);
     if (change === null) return [];
     const shown = file.path.startsWith(HOME_SCRIPTS_PREFIX)
       ? `~/${file.path.slice(HOME_SCRIPTS_PREFIX.length)}`
@@ -374,7 +332,7 @@ export function reviewRunnable(
   const tools: ReviewedEntry[] = incoming
     .filter((file) => TOOL_SETTINGS_BUNDLE_PATHS.has(file.path))
     .flatMap((file) => {
-      const change = newOrChanged(file);
+      const change = changeOf(file);
       if (change === null) return [];
       const shown = `~/${file.path.slice(HOME_SCRIPTS_PREFIX.length)}`;
       return [{ ...entry(file.path, 'tool settings (can run commands)', shown), change }];

@@ -10,10 +10,10 @@ import { printable, printableLine } from '../../ui/printable.ts';
 import type { Prompter, Reporter } from '../../ui/prompter.ts';
 import type { CollectedFile } from '../adapter.ts';
 import type { ExecutableLookupSystem } from '../shared/detector-system.ts';
+import { createProgramCli, type ProgramCli } from '../shared/program-cli.ts';
 import { describeServer } from './command-review.ts';
 import { foldedName } from '../shared/bundle-paths.ts';
 import { findClaudeExecutable } from './detector.ts';
-import { createProgramCli, type ProgramCli } from './plugin-sync.ts';
 import { riskOfCall, riskOfHook } from './reviewed-settings.ts';
 import { commandText, hookItems } from './settings-commands.ts';
 import {

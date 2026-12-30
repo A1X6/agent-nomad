@@ -22,7 +22,8 @@ import {
   readPluginManifest,
   type PluginManifestInput,
 } from './plugins.ts';
-import { sameForRestore, type ClaudeCodeRestorer } from './restorer.ts';
+import { sameForRestore } from '../shared/file-writer.ts';
+import type { ClaudeCodeRestorer } from './restorer.ts';
 import { PLUGIN_MANIFEST, SKILLS_DIR_MARKETPLACE } from './skills-dir-plugins.ts';
 
 /*

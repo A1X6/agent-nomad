@@ -17,6 +17,7 @@ import type {
 import { foldedName, foldsNames, underFolder } from '../shared/bundle-paths.ts';
 import { bundlePathInside, createFileGatherer, jsonFile } from '../shared/file-gathering.ts';
 import { findExecutable, pathsOf, type ExecutableLookupSystem } from '../shared/detector-system.ts';
+import { createProgramCli, type ProgramCli } from '../shared/program-cli.ts';
 import {
   hasSkippedName,
   homePathProblem,
@@ -29,7 +30,6 @@ import {
   type PluginFolderToReview,
   type PluginValidator,
 } from './plugin-review.ts';
-import { createProgramCli, type ProgramCli } from './plugin-sync.ts';
 import {
   MarketplaceNameSchema,
   PluginEntrySchema,
@@ -38,7 +38,8 @@ import {
   type PluginEntry,
   type PluginManifestInput,
 } from './plugins.ts';
-import { sameForRestore, type ClaudeCodeRestorer } from './restorer.ts';
+import { sameForRestore } from '../shared/file-writer.ts';
+import type { ClaudeCodeRestorer } from './restorer.ts';
 import { PLUGIN_HOOKS, samePluginPath } from './skills-dir-plugins.ts';
 
 /*

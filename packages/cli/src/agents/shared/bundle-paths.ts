@@ -57,3 +57,10 @@ export function inHomeFolder(relative: string, dir: string): boolean {
 export function isSensitiveHomePath(relative: string): boolean {
   return SENSITIVE_HOME_DIRS.some((dir) => inHomeFolder(relative, dir));
 }
+
+/** `hooks/check.SH` → `.sh`; `''` when the name has no extension. */
+export const extensionOf = (path: string) => /(\.[^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? '';
+
+/** Content that starts with `#!`, which a shell runs as a program with the executable bit. */
+export const startsWithShebang = (content: Uint8Array): boolean =>
+  content[0] === 0x23 && content[1] === 0x21;

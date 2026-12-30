@@ -327,10 +327,10 @@ export function createPushPlanner(deps: PushDeps) {
     ].join('; ');
     const includeMemory =
       options.memory ??
-      (options.yes
+      (options.yes || described === ''
         ? false
         : await prompter.confirm(
-            `Include memory${described === '' ? '' : ` (${described})`}? ${QUESTION_REASON.memory}`,
+            `Include memory (${described})? ${QUESTION_REASON.memory}`,
             false,
           ));
 
@@ -462,7 +462,9 @@ export function createPushPlanner(deps: PushDeps) {
     return {
       files: collected,
       chosen: [
-        { flag: '--memory', chosen: contents.includeMemory ? 'yes' : 'no' },
+        ...(item.adapter.memoryDescription === undefined
+          ? []
+          : [{ flag: '--memory', chosen: contents.includeMemory ? 'yes' : 'no' }]),
         {
           flag: '--env-values',
           chosen: envSection ? Object.keys(envSection.variables).join(', ') : ENV_VALUES_NONE,

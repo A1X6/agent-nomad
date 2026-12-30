@@ -1,5 +1,5 @@
 import type { EnvReferenceFiles } from '../agents/adapter.ts';
-import { JsonObjectSchema, parseJsonWith, valueOrNull } from '../system/json.ts';
+import { isJsonObject, settingsObject } from '../system/json.ts';
 
 /** A file of a collected setup (only path and bytes are needed here). */
 export interface ScannedFile {
@@ -8,8 +8,8 @@ export interface ScannedFile {
 }
 
 /**
- * `${NAME}` or `${NAME:-default}`: the reference form every adapter's files use (an agent
- * with another form needs its own pattern in `EnvReferenceFiles`).
+ * `${NAME}` or `${NAME:-default}`: the reference form unless an agent's `EnvReferenceFiles` has
+ * its own pattern.
  */
 const REFERENCE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g;
 
@@ -25,11 +25,20 @@ export interface EnvScan {
   readonly setBySettings: ReadonlySet<string>;
 }
 
+/** The servers of a Claude Code file and everything else in it. */
+const mcpServersOf: NonNullable<EnvReferenceFiles['servers']> = (json) => ({
+  servers: isJsonObject(json['mcpServers']) ? json['mcpServers'] : {},
+  rest: Object.fromEntries(Object.entries(json).filter(([key]) => key !== 'mcpServers')),
+});
+
 /** Every `${VAR}` in a JSON value, in any string at any depth, but the agent's own. */
-function referencesIn(value: unknown, ownVariables: ReadonlySet<string>): string[] {
+function referencesIn(
+  value: unknown,
+  { ownVariables, pattern = REFERENCE }: Pick<EnvReferenceFiles, 'ownVariables' | 'pattern'>,
+): string[] {
   // Values come from JSON.parse, so they are never undefined and always stringify.
   const text = JSON.stringify(value);
-  return [...text.matchAll(REFERENCE)]
+  return [...text.matchAll(pattern)]
     .map((match) => match[1] ?? '')
     .filter((name) => name !== '' && !ownVariables.has(name));
 }
@@ -53,7 +62,7 @@ export function scanEnvReferences(
   const usage = new Map<string, Set<string>>();
   const setBySettings = new Set<string>();
   if (references === undefined) return { variables: [], setBySettings };
-  const { mcp, settings, ownVariables } = references;
+  const { mcp, settings, servers: serversOf = mcpServersOf } = references;
   const use = (name: string, where: string) => {
     const label = scopeLabel ? `${where}, ${scopeLabel}` : where;
     usage.set(name, (usage.get(name) ?? new Set()).add(label));
@@ -61,24 +70,20 @@ export function scanEnvReferences(
 
   for (const file of files) {
     if (!mcp.has(file.path) && !settings.has(file.path)) continue;
-    const json = valueOrNull(parseJsonWith(JsonObjectSchema, file.content));
+    const json = settingsObject(file.content);
     if (json === null) continue;
     const label = references.label?.(file.path) ?? file.path;
 
-    const servers = JsonObjectSchema.safeParse(json['mcpServers']);
-    const rest = Object.fromEntries(Object.entries(json).filter(([key]) => key !== 'mcpServers'));
-    if (servers.success) {
-      for (const [server, config] of Object.entries(servers.data)) {
-        for (const name of referencesIn(config, ownVariables)) {
-          use(name, `MCP server ${server} (${label})`);
-        }
+    const { servers, rest } = serversOf(json);
+    for (const [server, config] of Object.entries(servers)) {
+      for (const name of referencesIn(config, references)) {
+        use(name, `MCP server ${server} (${label})`);
       }
     }
-    if (settings.has(file.path)) {
-      const env = JsonObjectSchema.safeParse(json['env']);
-      if (env.success) for (const name of Object.keys(env.data)) setBySettings.add(name);
+    if (settings.has(file.path) && isJsonObject(json['env'])) {
+      for (const name of Object.keys(json['env'])) setBySettings.add(name);
     }
-    for (const name of referencesIn(rest, ownVariables)) use(name, label);
+    for (const name of referencesIn(rest, references)) use(name, label);
   }
 
   return { variables: sortedUsage(usage), setBySettings };
