@@ -7,6 +7,7 @@ import { exists, TEMP_MARKER } from '../../system/files.ts';
 import type { AgentAdapter, EnvReferenceFiles, ScopeTarget } from '../adapter.ts';
 import { agentVersionNotice, compareVersions } from '../notices.ts';
 import { nodeDetectorSystem, pathsOf } from '../shared/detector-system.ts';
+import { findGit } from '../shared/folder-files.ts';
 import { createProgramCli } from '../shared/program-cli.ts';
 import { CHATS_GROUP } from '../shared/saved-chats.ts';
 import { chatIdOf, chatsNote, collectChats, planChats } from './chats.ts';
@@ -71,6 +72,7 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
     copies.some((pattern) => pattern.test(name));
 
   const now = options.now ?? (() => new Date());
+  const collector = createOpencodeCollector({ ...context, git: () => findGit(system) });
   const restorer = createOpencodeRestorer({ ...context, now });
 
   /** OpenCode's own commands for chats; `null` without OpenCode 2 on this PC. */
@@ -92,6 +94,42 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
     );
   }
 
+  /** What OpenCode also reads in the home folder that this setup does not hold. */
+  async function readElsewhere(): Promise<string[]> {
+    const at = (...parts: string[]) => exists(path.join(options.homedir, ...parts));
+    const notes: string[] = [];
+    const claude = [
+      ...((await at('.claude', 'skills')) ? ['~/.claude/skills'] : []),
+      // Only without an AGENTS.md of its own (its instructions page).
+      ...((await at('.claude', 'CLAUDE.md')) &&
+      !(await exists(path.join(context.baseDir, 'AGENTS.md')))
+        ? ['~/.claude/CLAUDE.md']
+        : []),
+    ];
+    if (claude.length > 0) {
+      notes.push(
+        `OpenCode also reads ${claude.join(' and ')}. ${claude.length === 1 ? 'It is' : 'They are'} saved with your Claude Code setup, not with this one.`,
+      );
+    }
+    // A project's `.opencode/` is looked for in every folder above it, so also in the home folder.
+    const inHome = [...DATA.project.files, ...DATA.project.folders];
+    const found = await Promise.all(inHome.map((name) => at('.opencode', name)));
+    if (found.includes(true)) {
+      notes.push(
+        'OpenCode also uses the setup in ~/.opencode for projects in your home folder. agentnomad does not save it there: move it to ~/.config/opencode, which counts everywhere.',
+      );
+    }
+    return notes;
+  }
+
+  /** Entries of OpenCode's folder that its settings name (a plugin beside them), so known too. */
+  async function namedEntries(target: ScopeTarget, prefix: string): Promise<string[]> {
+    const files = await collector.collect(target, { includeMemory: false });
+    return files
+      .filter((file) => file.path.startsWith(prefix))
+      .map((file) => file.path.slice(prefix.length).split('/')[0] ?? '');
+  }
+
   /** Entries of OpenCode's folders that agentnomad does not know, so nothing new is missed. */
   async function unknownEntries(target: ScopeTarget): Promise<string[]> {
     const project = target.kind === 'project';
@@ -106,9 +144,13 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
           ]
         : [...ignored, ...DATA.global.knownState],
     );
-    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    const entries = (await readdir(folder, { withFileTypes: true }).catch(() => [])).filter(
+      (entry) => !known.has(entry.name) && !isCopy(entry.name),
+    );
+    if (entries.length === 0) return [];
+    const named = new Set(await namedEntries(target, project ? '.opencode/' : ''));
     return entries
-      .filter((entry) => !known.has(entry.name) && !isCopy(entry.name))
+      .filter((entry) => !named.has(entry.name))
       .map(
         (entry) => `${project ? '.opencode/' : ''}${entry.name}${entry.isDirectory() ? '/' : ''}`,
       )
@@ -119,7 +161,7 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
     id: 'opencode',
     displayName: 'OpenCode',
     detector,
-    collector: createOpencodeCollector(context),
+    collector,
     restorer,
     envReferences: ENV_REFERENCES,
     items: {
@@ -168,11 +210,16 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
     inspector: {
       unknownEntries,
       async notices(command) {
-        const folder = options.managedDir ?? managedFolder(options);
-        if (command === 'agents' || !(await exists(folder))) return [];
-        return [
-          `This PC has OpenCode settings your organization manages (${folder}). They win over your own and are never synced.`,
-        ];
+        if (command === 'agents') return [];
+        const managed = options.managedDir ?? managedFolder(options);
+        const notes: string[] = [];
+        if (await exists(managed)) {
+          notes.push(
+            `This PC has OpenCode settings your organization manages (${managed}). They win over your own and are never synced.`,
+          );
+        }
+        if (command === 'push') notes.push(...(await readElsewhere()));
+        return notes;
       },
       versionNotice: (savedWith, here) => agentVersionNotice('OpenCode', savedWith, here),
     },

@@ -3,12 +3,7 @@
  * the paths data file (T32); this module only gives them names and fast lookups.
  */
 import { RESERVED_DIR, type CollectedFile } from '../adapter.ts';
-import {
-  extensionOf,
-  inHomeFolder,
-  isSensitiveHomePath,
-  startsWithShebang,
-} from '../shared/bundle-paths.ts';
+import { extensionOf, startsWithShebang } from '../shared/bundle-paths.ts';
 import { CLAUDE_CODE_PATHS as DATA, settingsFilesIn } from './claude-code-paths.data.ts';
 
 /** Single files in the base folder. */
@@ -86,22 +81,6 @@ export const isScript = (path: string) => SCRIPT_EXTENSIONS.has(extensionOf(path
 /** A file that can run: a script extension, the executable bit or a `#!` first line. */
 export const canRun = (file: CollectedFile): boolean =>
   isScript(file.path) || file.executable || startsWithShebang(file.content);
-
-/** Home folders the OS or a shell runs files from by itself (T43). */
-const AUTOSTART_HOME_DIRS: readonly string[] = DATA.autostartHomeDirs;
-
-/**
- * Why a path from the home folder (`/`-separated) must never be read or written for a
- * setup, or `null`: a folder for keys and logins, or one whose files run by themselves.
- * Compared without case, since Windows and macOS ignore it.
- */
-export function homePathProblem(relative: string): string | null {
-  if (isSensitiveHomePath(relative)) return 'a folder for keys and logins';
-  if (AUTOSTART_HOME_DIRS.some((dir) => inHomeFolder(relative, dir))) {
-    return 'a folder whose files run by themselves';
-  }
-  return null;
-}
 
 /** Marketplaces and plugins to reinstall on pull (T29). */
 export const PLUGINS_BUNDLE_PATH = `${RESERVED_DIR}/plugins.json`;

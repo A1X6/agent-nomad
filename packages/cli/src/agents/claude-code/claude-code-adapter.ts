@@ -23,6 +23,7 @@ import {
 } from './account-skills.ts';
 import { createClaudeCodeAfterRestore } from './after-restore.ts';
 import { sharedMemoryNote } from './auto-memory.ts';
+import { findGit } from '../shared/folder-files.ts';
 import { CHATS_GROUP } from '../shared/saved-chats.ts';
 import { chatsNote, collectChats, planChats, type ChatsInput } from './chats.ts';
 import { CLAUDE_CODE_CONTENTS } from './claude-code-contents.data.ts';
@@ -31,7 +32,7 @@ import { claudeConfigDir, createClaudeCodeDetector } from './detector.ts';
 import { devModsNotice, readDevMods } from './dev-mods.ts';
 import { CLAUDE_ENV_REFERENCES } from './env-files.ts';
 import { createClaudeCodeGlobalCollector } from './global-collector.ts';
-import { findGit, planLocalMarketplaces, savedMarketplaceMods } from './local-marketplaces.ts';
+import { planLocalMarketplaces, savedMarketplaceMods } from './local-marketplaces.ts';
 import {
   detectManagedSettings,
   managedSettingsNotice,

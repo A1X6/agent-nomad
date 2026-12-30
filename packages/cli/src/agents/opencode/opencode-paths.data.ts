@@ -47,6 +47,11 @@ const RAW = {
     folders: FOLDERS,
     /** `service.json` holds the password of the background service on this PC. */
     neverSynced: ['service.json', 'node_modules'],
+    /** Other programs' folders in the home folder: never part of this setup, whatever names them. */
+    otherSetups: [
+      { folder: '.claude', reason: 'it is saved with your Claude Code setup' },
+      { folder: '.agentnomad', reason: "it is agentnomad's own folder" },
+    ],
     /** Known and left out: package state, and version 1's `tui.json`, which 2 only migrates. */
     knownState: [...PACKAGE_STATE, 'tui.json', 'tui.jsonc'],
   },
@@ -143,6 +148,11 @@ const RAW = {
     ],
   },
 
+  /**
+   * Skills shared by several agents, which OpenCode reads too: in the home folder and in a project.
+   */
+  sharedSkills: '.agents/skills',
+
   /** Folders whose files are code OpenCode loads by itself. */
   codeFolders: ['plugins', 'plugin', 'tools', 'tool'],
 
@@ -178,6 +188,7 @@ const PathsDataSchema = z.strictObject({
     files: names,
     folders: names,
     neverSynced: names,
+    otherSetups: z.array(z.strictObject({ folder: z.string(), reason: z.string() })),
     knownState: names,
   }),
   project: z.strictObject({
@@ -188,6 +199,7 @@ const PathsDataSchema = z.strictObject({
     knownState: names,
   }),
   reviewedSettings: z.strictObject({ config: names, cli: names }),
+  sharedSkills: z.string(),
   codeFolders: names,
   skippedNames: names,
   ignoredCopyPatterns: z.array(z.string()),

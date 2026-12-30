@@ -1,7 +1,12 @@
 import { withoutMark } from '@agentnomad/core';
 
 import { isJsonObject, strings } from '../../system/json.ts';
-import type { CollectedFile, ReviewedEntry, RunnableEntry } from '../adapter.ts';
+import {
+  RESERVED_DIR,
+  type CollectedFile,
+  type ReviewedEntry,
+  type RunnableEntry,
+} from '../adapter.ts';
 import { entry, newOrChanged, slashes, stable, unreadable } from '../shared/review.ts';
 import {
   CLI_CONFIG_PATH,
@@ -13,6 +18,7 @@ import {
   pluginPackage,
 } from './opencode-config.ts';
 import { OPENCODE_PATHS } from './opencode-paths.data.ts';
+import { HOME_PREFIX, isDocument, isSetupPath } from './restore-rules.ts';
 
 /*
  * What in an OpenCode setup runs programs or lets OpenCode do more, as its docs and settings
@@ -223,12 +229,23 @@ function agentPermissions(markdown: string): string | null {
   return found.length === 0 ? null : found.join('; ');
 }
 
+/** A file outside OpenCode's own folders that is no plain document: a plugin's code, a script. */
+const isElsewhere = (path: string) =>
+  (path.startsWith(HOME_PREFIX) || !path.startsWith(`${RESERVED_DIR}/`)) &&
+  !isSetupPath('global', path) &&
+  !isSetupPath('project', path) &&
+  !isDocument(path);
+
 function runnableEntries(files: readonly CollectedFile[]): RunnableEntry[] {
   return files.flatMap((file) => {
     if (CODE_FILE.test(file.path)) {
       // Its content is what counts: a changed plugin file is shown too.
       const content = Buffer.from(file.content).toString('base64');
       return [entry(file.path, `code ${file.path}`, 'runs inside OpenCode', content)];
+    }
+    if (isElsewhere(file.path)) {
+      const content = Buffer.from(file.content).toString('base64');
+      return [entry(file.path, `file ${file.path}`, 'in a folder your settings name', content)];
     }
     if (COMMAND_FILE.test(file.path)) {
       const blocks = shellBlocks(new TextDecoder().decode(file.content));

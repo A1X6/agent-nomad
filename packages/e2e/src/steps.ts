@@ -13,6 +13,7 @@ import { expect } from 'vitest';
 import { FAKE_CLAUDE, MOD_HOOKS, MOD_MODULE, writeLocalMarketplace, writeMod } from './fixtures.ts';
 import { expectNoLeaks, secretsOf, type Known } from './leaks.ts';
 import type { LocalServer } from './local-server.ts';
+import { opencodeFirstPc, opencodeSecondPc, opencodeThirdPc } from './opencode-steps.ts';
 import { forward, isExecutable, newPc, read, write, type Pc, type RunResult } from './pc.ts';
 
 /** A throwaway account on the throwaway local server; strong enough for the T23 policy. */
@@ -748,10 +749,16 @@ export const STEPS = {
   '1': async (context: StepContext) => {
     await firstPc(context);
     await gateFirstPc(context);
+    await opencodeFirstPc(context);
   },
   '2': async (context: StepContext) => {
     await secondPc(context);
     await gateSecondPc(context);
+    await opencodeSecondPc(context);
   },
-  '3': thirdPc,
+  // Its account is deleted first: the last step checks that nothing is left on the server.
+  '3': async (context: StepContext) => {
+    await opencodeThirdPc(context);
+    await thirdPc(context);
+  },
 } as const;

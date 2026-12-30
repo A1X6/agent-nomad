@@ -25,5 +25,8 @@ it('help and the README name the same items of an OpenCode setup', () => {
   const row = (name: string) => TABLE.get(name)?.map(items);
   expect(row('Global')).toEqual([global, globalNever]);
   expect(row('Project')).toEqual([project, projectNever]);
-  expect(row('Named by your settings')).toEqual([globalAlso, globalNeverAlso]);
+  const named = TABLE.get('Named by your settings') ?? [];
+  const words = (cell: string | undefined) => (cell ?? '').toLowerCase().split('; ');
+  expect(words(named[0])).toEqual(globalAlso.map((item) => item.toLowerCase()));
+  expect(words(named[1])).toEqual(globalNeverAlso.map((item) => item.toLowerCase()));
 });

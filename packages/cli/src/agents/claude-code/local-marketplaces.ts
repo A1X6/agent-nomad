@@ -14,16 +14,12 @@ import type {
   RestorePlanContext,
   RestoreReport,
 } from '../adapter.ts';
-import { foldedName, foldsNames, underFolder } from '../shared/bundle-paths.ts';
-import { bundlePathInside, createFileGatherer, jsonFile } from '../shared/file-gathering.ts';
-import { findExecutable, pathsOf, type ExecutableLookupSystem } from '../shared/detector-system.ts';
-import { createProgramCli, type ProgramCli } from '../shared/program-cli.ts';
-import {
-  hasSkippedName,
-  homePathProblem,
-  LOCAL_MARKETPLACES_PREFIX,
-  SKIPPED_NAMES,
-} from './global-paths.ts';
+import { foldedName, foldsNames, underFolder, homePathProblem } from '../shared/bundle-paths.ts';
+import { bundlePathInside, jsonFile } from '../shared/file-gathering.ts';
+import { pathsOf } from '../shared/detector-system.ts';
+import { folderFiles } from '../shared/folder-files.ts';
+import type { ProgramCli } from '../shared/program-cli.ts';
+import { hasSkippedName, LOCAL_MARKETPLACES_PREFIX, SKIPPED_NAMES } from './global-paths.ts';
 import {
   askPluginFolders,
   pluginFolderChange,
@@ -56,9 +52,6 @@ const RemoteSchema = z
   .string()
   .max(2048)
   .regex(/^(?!-)(?!.*::)[^\s\p{Cc}]+$/u);
-
-/** Protocols a re-clone may use; `file` for a remote that is a folder, e.g. a bare repository. */
-const GIT_PROTOCOLS = 'file:git:http:https:ssh';
 
 const GitSourceSchema = z.strictObject({
   remote: RemoteSchema,
@@ -94,25 +87,6 @@ const bundlePathOf = (name: string) => `${LOCAL_MARKETPLACES_PREFIX}${name}.json
 /** A saved local marketplace as pull reads it; never throws. */
 export const readSavedLocalMarketplace = (content: Uint8Array): JsonResult<SavedLocalMarketplace> =>
   parseJsonWith(SavedLocalMarketplaceSchema, content);
-
-/**
- * `git` found on this PC, run so it never waits for an answer: no password prompt, ssh in
- * batch mode (unless the user set their own ssh command). `null` when git is not installed.
- */
-export async function findGit(system: ExecutableLookupSystem): Promise<ProgramCli | null> {
-  const git = await findExecutable(system, 'git');
-  if (git === null) return null;
-  const env = {
-    ...system.env,
-    GIT_TERMINAL_PROMPT: '0',
-    GCM_INTERACTIVE: 'never',
-    GIT_ALLOW_PROTOCOL: GIT_PROTOCOLS,
-    ...(system.env['GIT_SSH_COMMAND'] === undefined && {
-      GIT_SSH_COMMAND: 'ssh -o BatchMode=yes',
-    }),
-  };
-  return createProgramCli(git, { platform: system.platform, env }, { timeoutMs: 120_000 });
-}
 
 /** What push needs to save local marketplaces. */
 export interface LocalMarketplaceCollect {
@@ -150,16 +124,6 @@ async function gitSourceOf(git: ProgramCli, folder: string): Promise<GitSource |
   return parsed.success ? parsed.data : null;
 }
 
-/** The files git lists in `folder`: tracked ones as they are now, and new ones not ignored. */
-async function gitFiles(git: ProgramCli, folder: string): Promise<string[] | null> {
-  const listed = await git.run(
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
-    folder,
-  );
-  if (listed.exitCode !== 0) return null;
-  return [...new Set(listed.stdout.split('\0'))].filter((path) => path !== '').sort();
-}
-
 /** What `saveFolder` needs besides the folder. */
 export interface FolderSave {
   readonly platform: NodeJS.Platform;
@@ -188,30 +152,12 @@ export async function saveFolder(
     options.onSkipped?.(what, `its folder ${folder} is missing`);
     return null;
   }
-  const gatherer = createFileGatherer(options.platform, {
+  const { files, repositoryTop } = await folderFiles(folder, {
+    ...options,
     skippedNames: SKIPPED_NAMES,
-    homedir: options.homedir,
-    within: folder,
-    ...(options.onSkipped && {
-      onSkipped: (file: string, reason: string) => options.onSkipped?.(`${what}: ${file}`, reason),
-    }),
+    isSkipped: hasSkippedName,
+    onSkipped: (file, reason) => options.onSkipped?.(`${what}: ${file}`, reason),
   });
-  // `--show-prefix` is empty at the top of a repository, and fails outside one.
-  const repo = git === null ? null : await git.run(['rev-parse', '--show-prefix'], folder);
-  const listed = git !== null && repo?.exitCode === 0 ? await gitFiles(git, folder) : null;
-  const files: CollectedFile[] = [];
-  if (listed === null) {
-    const prefix = named.name;
-    for (const file of await gatherer.walk(folder, prefix, hasSkippedName)) {
-      files.push({ ...file, path: file.path.slice(prefix.length + 1) });
-    }
-  } else {
-    for (const relative of listed.filter((file) => !hasSkippedName(file))) {
-      if (!BundlePathSchema.safeParse(relative).success) continue;
-      const file = await gatherer.readIfFile(path.join(folder, ...relative.split('/')), relative);
-      if (file) files.push(file);
-    }
-  }
   const size = files.reduce((total, file) => total + file.content.byteLength, 0);
   if (size > MAX_BUNDLE_BYTES) {
     options.onSkipped?.(
@@ -220,10 +166,9 @@ export async function saveFolder(
     );
     return null;
   }
-  const top = listed !== null && repo?.stdout.trim() === '';
   return {
     path: bundlePathInside(path, options.homedir, folder),
-    git: top && git !== null ? await gitSourceOf(git, folder) : null,
+    git: repositoryTop && git !== null ? await gitSourceOf(git, folder) : null,
     files: savedFilesOf(files),
   };
 }

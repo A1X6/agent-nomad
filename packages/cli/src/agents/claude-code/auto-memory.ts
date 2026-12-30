@@ -2,7 +2,7 @@ import { readFile, readdir, stat } from 'node:fs/promises';
 
 import type { CollectedFile } from '../adapter.ts';
 import { pathsOf } from '../shared/detector-system.ts';
-import { homePathProblem } from './global-paths.ts';
+import { homePathProblem } from '../shared/bundle-paths.ts';
 import {
   AUTO_MEMORY_BUNDLE_PREFIX,
   MAX_PROJECT_DIR_NAME,

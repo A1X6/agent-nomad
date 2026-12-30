@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 
 import { createGzipBundleCodec } from '@agentnomad/core';
@@ -60,13 +61,18 @@ const CONFIG = `{
 }
 `;
 
-function pc(name: string, server = fakeBundleServer(), env: Record<string, string> = {}) {
+function pc(
+  name: string,
+  server = fakeBundleServer(),
+  env: Record<string, string> = {},
+  path = '',
+) {
   const home = join(root, name, 'home');
   const base = join(home, '.config', 'opencode');
   const cwd = join(root, name, 'work');
   const adapter: AgentAdapter = {
     ...createOpencodeAdapter({
-      env: { PATH: '' },
+      env: { PATH: path },
       homedir: home,
       platform: process.platform,
       managedDir: join(root, 'managed'),
@@ -191,38 +197,137 @@ describe('what an OpenCode setup is made of', () => {
     ]);
   });
 
-  it('brings the documents instructions name, and names what it leaves out', async () => {
+  it('brings the documents, patterns and prompts the settings name, and names the rest', async () => {
     const one = pc('laptop');
     await one.write(
       'opencode.json',
       JSON.stringify({
         instructions: [
           '~/notes/rules.md',
+          '~/guides/*.md',
+          'deep/**/*.{md,txt}',
           '~/.ssh/config.md',
-          'docs/*.md',
+          '~/.config/fish/conf.d/x.md',
+          '~/*.md',
           'https://x/y.md',
           '~/run.sh',
         ],
-        skills: ['~/shared-skills'],
-        providers: { a: { settings: { apiKey: '{file:~/.keys/a}' } } },
+        agents: { a: { system: '{file:./prompts/a.txt}' }, b: { system: '{file:~/key.pem}' } },
+        providers: { a: { settings: { apiKey: '{file:~/.keys/a.txt}' } } },
+        references: { docs: '~/work/docs', far: 'acme/far' },
       }),
     );
-    await writeTestFile(join(one.home, 'notes', 'rules.md'), 'be nice');
+    for (const path of ['notes/rules.md', 'guides/a.md', 'guides/b.sh', 'guides/sub/c.md', 'x.md'])
+      await writeTestFile(join(one.home, path), 'text');
+    for (const path of ['deep/a.md', 'deep/x/y/b.txt', 'deep/c.json', 'prompts/a.txt'])
+      await one.write(path, 'text');
     const left: string[] = [];
     expect(paths(await collect(one, false, left))).toEqual([
+      '.agentnomad/home/guides/a.md',
       '.agentnomad/home/notes/rules.md',
+      'deep/a.md',
+      'deep/x/y/b.txt',
       'opencode.json',
+      'prompts/a.txt',
     ]);
     const text = left.join('\n');
     for (const part of [
       '.ssh/config.md',
-      'docs/*.md',
+      'fish/conf.d/x.md',
+      '"~/*.md"',
       'run.sh',
-      'shared-skills',
-      '{file:~/.keys/a}',
+      '{file:~/key.pem}',
+      '{file:~/.keys/a.txt}',
+      '~/work/docs',
     ])
       expect(text).toContain(part);
     expect(text).not.toContain('https://x');
+    expect(text).not.toContain('acme/far');
+  });
+
+  it('brings shared skills, named skill folders and local plugin folders', async () => {
+    const one = pc('laptop');
+    await one.write(
+      'opencode.jsonc',
+      JSON.stringify({
+        skills: ['~/shared/skills', './per-project', '~/.claude/skills', '~/gone'],
+        plugins: ['./local-plugin', '~/dev/plug', '~/.config', 'npm-package', 'plugins/none'],
+      }),
+    );
+    for (const path of [
+      '.agents/skills/tidy/SKILL.md',
+      '.agents/skills/tidy/run.py',
+      'shared/skills/top.md',
+      'shared/skills/team/ship/SKILL.md',
+      'shared/skills/team/ship/ship.sh',
+      'shared/skills/notes.txt',
+      'shared/skills/other/data.json',
+      '.claude/skills/x/SKILL.md',
+      'dev/plug/index.ts',
+      'dev/plug/node_modules/dep/index.js',
+    ])
+      await writeTestFile(join(one.home, path), 'text');
+    await one.write('local-plugin/index.ts', 'code');
+    await one.write('mystery/x.ts', 'code');
+    expect(await one.adapter.inspector?.unknownEntries({ kind: 'global' })).toEqual(['mystery/']);
+    const left: string[] = [];
+    expect(paths(await collect(one, false, left))).toEqual([
+      '.agentnomad/home/.agents/skills/tidy/SKILL.md',
+      '.agentnomad/home/.agents/skills/tidy/run.py',
+      '.agentnomad/home/dev/plug/index.ts',
+      '.agentnomad/home/shared/skills/team/ship/SKILL.md',
+      '.agentnomad/home/shared/skills/team/ship/ship.sh',
+      '.agentnomad/home/shared/skills/top.md',
+      'local-plugin/index.ts',
+      'opencode.jsonc',
+    ]);
+    const text = left.join('\n');
+    expect(text).toContain('"./per-project" (opencode.jsonc): it belongs to each project');
+    expect(text).toContain(
+      '"~/.claude/skills" (opencode.jsonc): it is saved with your Claude Code',
+    );
+    expect(text).toContain('"~/gone" (opencode.jsonc): there is no such folder');
+    expect(text).toContain('"~/.config" (opencode.jsonc): it is, or holds, OpenCode');
+  });
+
+  it('a project brings its shared skills and named folders, never what git ignores', async () => {
+    const one = pc('laptop', undefined, {}, process.env['PATH'] ?? process.env['Path']);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: one.cwd });
+    await writeTestFile(
+      join(one.cwd, '.opencode', 'opencode.json'),
+      JSON.stringify({ skills: ['./team'], plugins: ['../plug', '../../outside'] }),
+    );
+    for (const path of [
+      '.agents/skills/tidy/SKILL.md',
+      'team/a/SKILL.md',
+      'plug/index.ts',
+      'plug/.env',
+      'plug/dist/built.js',
+      'src/code.ts',
+    ])
+      await writeTestFile(join(one.cwd, path), 'text');
+    await writeTestFile(join(one.cwd, '.gitignore'), 'dist/');
+    git('init', '-q');
+    const left: string[] = [];
+    expect(paths(await collect(one, true, left))).toEqual([
+      '.agents/skills/tidy/SKILL.md',
+      '.opencode/opencode.json',
+      'plug/index.ts',
+      'team/a/SKILL.md',
+    ]);
+    expect(left.join()).toContain('it is outside the project');
+  });
+
+  it('says what OpenCode reads from other places', async () => {
+    const one = pc('laptop');
+    const notices = async () => (await one.adapter.inspector?.notices('push'))?.join('\n') ?? '';
+    expect(await notices()).toBe('');
+    await writeTestFile(join(one.home, '.claude', 'CLAUDE.md'), 'x');
+    await writeTestFile(join(one.home, '.opencode', 'agents', 'a.md'), 'x');
+    expect(await notices()).toContain('~/.claude/CLAUDE.md. It is saved with your Claude Code');
+    expect(await notices()).toContain('move it to ~/.config/opencode');
+    await one.write('AGENTS.md', 'mine');
+    expect(await notices()).not.toContain('CLAUDE.md');
   });
 });
 
@@ -270,6 +375,40 @@ describe('an OpenCode setup as single things', () => {
     const joined = joinSetups([{ from, take: all }]);
     expect(joined).toHaveLength(files.length);
     expect(joined).toEqual(expect.arrayContaining(files));
+  });
+
+  it('a file or folder outside goes with the setting that names it, also in portable form', () => {
+    const outside = [
+      collectedJson('opencode.json', {
+        instructions: ['~/notes/a.md'],
+        skills: ['{{HOME}}/shared'],
+        plugins: ['{{HOME}}\\dev\\plug', 'acme'],
+        agents: { a: { system: '{file:prompts/a.txt}' } },
+      }),
+      collected('.agentnomad/home/notes/a.md', 'x'),
+      collected('.agentnomad/home/shared/s/SKILL.md', 'x'),
+      collected('.agentnomad/home/shared/s/run.sh', 'x'),
+      collected('.agentnomad/home/dev/plug/index.ts', 'x'),
+      collected('.agentnomad/home/.agents/skills/tidy/SKILL.md', 'x'),
+      collected('prompts/a.txt', 'x'),
+    ];
+    const split = splitSetup(OPENCODE_ITEMS, outside);
+    const filesOf = Object.fromEntries(
+      split.items.map((item) => [
+        item.id,
+        paths(item.files).filter((path) => path !== 'opencode.json'),
+      ]),
+    );
+    expect(filesOf).toEqual({
+      'settings/instructions': ['.agentnomad/home/notes/a.md'],
+      'settings/skills': ['.agentnomad/home/shared/s/SKILL.md', '.agentnomad/home/shared/s/run.sh'],
+      'plugins/{{HOME}}\\dev\\plug': ['.agentnomad/home/dev/plug/index.ts'],
+      'plugins/acme': [],
+      'agents/a': ['prompts/a.txt'],
+      'shared-skills/tidy': ['.agentnomad/home/.agents/skills/tidy/SKILL.md'],
+    });
+    const all = new Set(split.items.map((item) => item.id));
+    expect(joinSetups([{ from: split, take: all }])).toHaveLength(outside.length);
   });
 
   it('taking one server out keeps the comments of the rest', () => {
@@ -451,6 +590,85 @@ describe('from one PC to another', () => {
     ]);
     expect((await one.list()).text).toContain('env/DOCS_KEY');
     expect(run.text).not.toContain('top-secret');
+  });
+
+  it('everything the docs let a setting name, whole and one by one', async () => {
+    const server = fakeBundleServer();
+    const one = pc('laptop', server);
+    const plug = join(one.home, 'dev', 'plug');
+    await one.write(
+      'opencode.json',
+      JSON.stringify({
+        instructions: ['~/guides/*.md'],
+        skills: ['~/shared'],
+        plugins: [plug],
+        agents: { a: { system: '{file:./prompts/a.md}' } },
+      }),
+    );
+    await one.write('prompts/a.md', 'prompt');
+    await writeTestFile(join(one.home, 'guides', 'a.md'), 'guide');
+    await writeTestFile(join(one.home, 'shared', 's', 'SKILL.md'), 'skill');
+    await writeTestFile(join(one.home, 'shared', 's', 'run.py'), 'run');
+    await writeTestFile(join(plug, 'index.ts'), 'code');
+    await writeTestFile(join(one.home, '.agents', 'skills', 'tidy', 'SKILL.md'), 'tidy');
+    await one.push(null, { yes: true });
+
+    const two = pc('desktop', server);
+    const asked = await two.pull(null, { yes: true });
+    expect(asked.text).toContain('file .agentnomad/home/dev/plug/index.ts');
+    expect(asked.text).toContain('file .agentnomad/home/shared/s/run.py');
+    expect(await exists(join(two.home, 'dev', 'plug', 'index.ts'))).toBe(false);
+    await two.pull(null, { yes: true, allowCommands: true, conflict: 'overwrite' });
+    const has = async (parts: string[], text: string) => {
+      expect(await readText(join(two.home, ...parts))).toBe(text);
+    };
+    await has(['guides', 'a.md'], 'guide');
+    await has(['shared', 's', 'run.py'], 'run');
+    await has(['dev', 'plug', 'index.ts'], 'code');
+    await has(['.agents', 'skills', 'tidy', 'SKILL.md'], 'tidy');
+    await has(['.config', 'opencode', 'prompts', 'a.md'], 'prompt');
+    const settings = JSON.parse(await readText(two.file('opencode.json'))) as { plugins: string[] };
+    expect(join(settings.plugins[0] ?? '')).toBe(join(two.home, 'dev', 'plug'));
+
+    const three = pc('third', server);
+    await three.pull(null, { only: ['settings/instructions'] });
+    expect(await readText(join(three.home, 'guides', 'a.md'))).toBe('guide');
+    expect(await exists(join(three.home, 'shared'))).toBe(false);
+  });
+
+  it('refuses a tampered setup that names places it must not write', async () => {
+    const two = pc('desktop');
+    const bad = [
+      '.agentnomad/home/.ssh/authorized_keys',
+      '.agentnomad/home/.config/fish/config.fish',
+      '.agentnomad/home/.claude/settings.json',
+      '.agentnomad/home/.config/opencode/service.json',
+      '.agentnomad/home/.config/opencode/plugins/x.ts',
+      '.agentnomad/home/shared/loose.sh',
+      '.agentnomad/home/dev/x/node_modules/a.js',
+    ];
+    const report = await two.adapter.restorer.restore(
+      { kind: 'global' },
+      [
+        collectedJson('opencode.json', {
+          plugins: [
+            '~/.ssh',
+            '~/.config/fish',
+            '~/.claude',
+            '~/.config/opencode',
+            '~/.CONFIG',
+            '~/dev/x',
+            '~/',
+            '~',
+          ],
+          skills: ['~/shared'],
+        }),
+        ...bad.map((path) => collected(path, 'x')),
+      ],
+      () => Promise.resolve('overwrite'),
+    );
+    expect(report.written).toEqual(['opencode.json']);
+    expect(report.skipped).toHaveLength(bad.length);
   });
 
   it('refuses what no OpenCode setup holds', async () => {

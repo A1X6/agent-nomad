@@ -280,12 +280,12 @@ setup and a project that both hold the same note, the project's copy wins.
 
 ### OpenCode
 
-|                                   | Synced                                                                                                                                                       | Never synced                                                                |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| **Global** (`~/.config/opencode`) | `opencode.json` and `opencode.jsonc` (settings and MCP servers), `AGENTS.md`, `cli.json`, `agents/`, `commands/`, `skills/`, `plugins/`, `tools/`, `themes/` | Logins, the service password (`service.json`), the session database, caches |
-| **Project**                       | `AGENTS.md`, `opencode.json` and `opencode.jsonc`, `.opencode/` settings and folders                                                                         | Your code, `.env`, `.git`, `node_modules`                                   |
-| **Named by your settings**        | Text files your instructions setting names                                                                                                                   | Files that `{file:…}` references name                                       |
-| **Opt-in**                        | Values of the variables `{env:NAME}` names (`--env-values`); past chats of a project, each one you pick                                                      |                                                                             |
+|                                   | Synced                                                                                                                                                                                                              | Never synced                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **Global** (`~/.config/opencode`) | `opencode.json` and `opencode.jsonc` (settings and MCP servers), `AGENTS.md`, `cli.json`, `agents/`, `commands/`, `skills/`, `plugins/`, `tools/`, `themes/`, skills shared by several agents (`~/.agents/skills/`) | Logins, the service password (`service.json`), the session database, caches         |
+| **Project**                       | `AGENTS.md`, `opencode.json` and `opencode.jsonc`, `.opencode/` settings and folders, `.agents/skills/`                                                                                                             | Your code, `.env`, `.git`, `node_modules`                                           |
+| **Named by your settings**        | Text files `instructions` names, also by a pattern such as `docs/*.md`; prompts an agent or command loads with `{file:…}`; `skills` folders; local plugin folders                                                   | Files with keys that `{file:…}` names; `.env` files; folders your `references` name |
+| **Opt-in**                        | Values of the variables `{env:NAME}` names (`--env-values`); past chats of a project, each one you pick                                                                                                             |                                                                                     |
 
 agentnomad supports OpenCode 2 (checked on 2.7.0); the folder names version 1 used
 (`agent/`, `command/`, `mode/`, `plugin/`) are taken too. `XDG_CONFIG_HOME` is respected.
@@ -301,7 +301,11 @@ agentnomad supports OpenCode 2 (checked on 2.7.0); the folder names version 1 us
 - **Chats** belong to a project, as in OpenCode. A pulled chat goes on where it stopped. OpenCode
   never adds to a chat it already has, so one that went on elsewhere is replaced only when you
   answer Overwrite; yours is kept as a backup file next to your settings.
-- **Not saved:** `skills` folders elsewhere and patterns in `instructions`; push names each one.
+- **Folders your settings name** go to the same place under your home folder (or in the project),
+  with your settings pointing to them. In a git repository, only the files git lists are taken.
+  Push names everything it cannot take, with why: for example a folder outside your home folder.
+- **What OpenCode reads from Claude Code** (`~/.claude/skills`, and `CLAUDE.md` where there is no
+  `AGENTS.md`) is saved with your Claude Code setup; push says so.
 - **Sign in again** on the other PC: provider logins and MCP sign-ins are never saved.
 
 ### Files your `CLAUDE.md` imports

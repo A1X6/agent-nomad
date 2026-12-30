@@ -6,7 +6,7 @@ import {
   type MutableReport,
 } from '../shared/file-writer.ts';
 import { isRedirectVariable, reviewRunnable } from './command-review.ts';
-import { pointedToBy, type PlaceContext } from './instruction-files.ts';
+import { isNamed, pointedToBy, type PlaceContext } from './named-files.ts';
 import { destinationOf } from './restore-rules.ts';
 
 /**
@@ -16,10 +16,12 @@ import { destinationOf } from './restore-rules.ts';
 export function createOpencodeRestorer(options: PlaceContext & FileWriterOptions): Restorer {
   const writer = createFileWriter(options);
 
-  /** Where each of `files` goes, given the documents their own settings name. */
+  /** Where each of `files` goes, given what their own settings name. */
   const destinations = (target: ScopeTarget, files: readonly CollectedFile[]) => {
-    const { documents } = pointedToBy(target, files, options);
-    const named = new Set(documents.map((document) => document.bundlePath));
+    const named = isNamed(
+      pointedToBy(target, files, options),
+      files.map((file) => file.path),
+    );
     return (path: string) => destinationOf(target.kind, path, named);
   };
 

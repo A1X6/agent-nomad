@@ -6,12 +6,12 @@ import { BundlePathSchema } from '@agentnomad/contracts';
 
 import { ENV_BUNDLE_PATH } from '../../env/env-section.ts';
 import { RESERVED_DIR, type ScopeTarget } from '../adapter.ts';
-import { extensionOf, isSensitiveHomePath, underFolder } from '../shared/bundle-paths.ts';
+import { extensionOf, homePathProblem, underFolder } from '../shared/bundle-paths.ts';
 import { chatIdOf } from './chats.ts';
 import { OPENCODE_PATHS as DATA } from './opencode-paths.data.ts';
 
-/** Documents the settings' `instructions` name elsewhere in the home folder, by path from home. */
-export const HOME_DOCUMENTS_PREFIX = `${RESERVED_DIR}/home/`;
+/** What OpenCode reads elsewhere in the home folder, by path from home. */
+export const HOME_PREFIX = `${RESERVED_DIR}/home/`;
 
 export const SKIPPED_NAMES: ReadonlySet<string> = new Set(DATA.skippedNames);
 
@@ -29,15 +29,21 @@ export const isRefused = (target: ScopeTarget['kind'], path: string): boolean =>
   ).some((entry) => underFolder(path, entry, anyCase)) ||
   path.split('/').some((part) => SKIPPED_NAMES.has(part));
 
-const GLOBAL_PREFIXES = DATA.global.folders.map((folder) => `${folder}/`);
+const GLOBAL_PREFIXES = [
+  ...DATA.global.folders.map((folder) => `${folder}/`),
+  `${HOME_PREFIX}${DATA.sharedSkills}/`,
+];
 const PROJECT_FILES = [
   ...DATA.project.rootFiles,
   ...DATA.project.files.map((name) => `.opencode/${name}`),
 ];
-const PROJECT_PREFIXES = DATA.project.folders.map((folder) => `.opencode/${folder}/`);
+const PROJECT_PREFIXES = [
+  ...DATA.project.folders.map((folder) => `.opencode/${folder}/`),
+  `${DATA.sharedSkills}/`,
+];
 
 /** Whether `path` is a file every setup of this kind may hold. */
-const isSetupPath = (target: ScopeTarget['kind'], path: string): boolean =>
+export const isSetupPath = (target: ScopeTarget['kind'], path: string): boolean =>
   !isRefused(target, path) &&
   (target === 'global'
     ? DATA.global.files.includes(path) || GLOBAL_PREFIXES.some((prefix) => path.startsWith(prefix))
@@ -53,29 +59,26 @@ export type Destination =
 const refused = (reason: string): Destination => ({ kind: 'refused', reason });
 
 /**
- * Where a bundle entry goes. `documents`: bundle paths of the documents the setup's own
- * `instructions` name; any other file outside the synced folders is refused.
+ * Where a bundle entry goes. `named`: whether the setup's own settings name the path; any other
+ * file outside OpenCode's folders is refused.
  */
 export function destinationOf(
   target: ScopeTarget['kind'],
   path: string,
-  documents: ReadonlySet<string>,
+  named: (path: string) => boolean,
 ): Destination {
   if (!BundlePathSchema.safeParse(path).success) return refused('not a safe path');
   if (path === ENV_BUNDLE_PATH) return { kind: 'metadata' };
   // Chats go back through OpenCode's own command (chats.ts).
   if (target === 'project' && chatIdOf(path) !== null) return { kind: 'metadata' };
-  if (target === 'global' && path.startsWith(HOME_DOCUMENTS_PREFIX)) {
-    const relative = path.slice(HOME_DOCUMENTS_PREFIX.length);
-    if (isSensitiveHomePath(relative)) return refused('a folder for keys and logins');
-    return documents.has(path) && isDocument(path)
-      ? { kind: 'home', path: relative }
-      : refused('no instructions entry of this setup names it');
+  if (isRefused(target, path)) return refused('never synced');
+  const part = isSetupPath(target, path) || named(path);
+  if (target === 'global' && path.startsWith(HOME_PREFIX)) {
+    const relative = path.slice(HOME_PREFIX.length);
+    const problem = homePathProblem(relative);
+    if (problem !== null) return refused(problem);
+    return part ? { kind: 'home', path: relative } : refused('no setting of this setup names it');
   }
   if (underFolder(path, RESERVED_DIR, anyCase)) return refused('unknown agentnomad entry');
-  if (isRefused(target, path)) return refused('never synced');
-  if (isSetupPath(target, path)) return { kind: 'target', path };
-  return documents.has(path) && isDocument(path)
-    ? { kind: 'target', path }
-    : refused('not part of an OpenCode setup');
+  return part ? { kind: 'target', path } : refused('not part of an OpenCode setup');
 }
