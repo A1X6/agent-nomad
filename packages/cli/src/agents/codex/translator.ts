@@ -11,6 +11,7 @@ import type {
   SetupTranslator,
   SkillFile,
   VariableText,
+  WritingNote,
 } from '../portable.ts';
 import { foldedName, HOME_PREFIX } from '../shared/bundle-paths.ts';
 import { jsonFile, settingsFile } from '../shared/file-gathering.ts';
@@ -496,7 +497,7 @@ function write(
   saved: readonly CollectedFile[],
 ): ReturnType<SetupTranslator['write']> {
   const files: CollectedFile[] = [];
-  const lost: { label: string; reason: string }[] = [];
+  const lost: WritingNote[] = [];
   const base = own(scope);
   const configPath = `${base}config.toml`;
   const here = saved.find((file) => file.path === configPath);
@@ -518,6 +519,7 @@ function write(
 
   for (const { label, part } of parts) {
     const lose = (reason: string) => lost.push({ label, reason });
+    const refuse = (reason: string) => lost.push({ label, reason, whole: true });
     switch (part.kind) {
       case 'instructions':
         instructions = { label, text: part.text };
@@ -529,7 +531,7 @@ function write(
         const main = part.files.find((file) => file.path === 'SKILL.md');
         const read = main === undefined ? null : readMarkdown(main.content);
         if (main === undefined || read?.settings == null) {
-          lose('Codex cannot read its SKILL.md');
+          refuse('Codex cannot read its SKILL.md');
           break;
         }
         let content = [...part.files];
@@ -562,7 +564,7 @@ function write(
           (piece) => typeof piece === 'object' && piece.argument !== 'all',
         );
         if (numbers.length > 0) {
-          lose('not converted: it takes single arguments ($1), which a Codex skill does not have');
+          refuse('it takes single arguments ($1), which a Codex skill does not have');
           break;
         }
         const body = part.prompt
@@ -572,7 +574,7 @@ function write(
         if (part.agent !== undefined) lose(`it does not run as the agent ${part.agent} there`);
         const name = part.name.replaceAll('/', '-');
         if (skillNames.has(foldedName(name))) {
-          lose(`not converted: there is another skill or command called ${name}`);
+          refuse(`there is another skill or command called ${name}`);
           break;
         }
         skillNames.add(foldedName(name));
@@ -609,13 +611,11 @@ function write(
         if (access !== undefined && access.kind === 'without' && access.actions.length === 0) {
           // Nothing is taken from it.
         } else if (access !== undefined && !noShell) {
-          lose(
-            'not converted: Codex cannot limit an agent to some tools, so it could do more there',
-          );
+          refuse('Codex cannot limit an agent to some tools, so it could do more there');
           break;
         }
         if (BUILT_IN_AGENTS.has(part.name)) {
-          lose(`Codex has an agent called ${part.name} of its own; give yours another name`);
+          refuse(`Codex has an agent called ${part.name} of its own; give yours another name`);
           break;
         }
         const left = [
@@ -639,7 +639,7 @@ function write(
       case 'server': {
         const made = serverFor(part);
         if ('reason' in made) {
-          lose(`not converted: ${made.reason}`);
+          refuse(made.reason);
           break;
         }
         for (const note of made.notes) lose(note);

@@ -318,7 +318,7 @@ export function createConvertCommand(deps: ConvertDeps): Pick<CommandHandlers, '
         : ['  Converted, with something to know:', ...noteLines(translation.partly)]),
       ...(translation.stays.length === 0
         ? []
-        : [`  Only for ${from.displayName}, not converted:`, ...noteLines(translation.stays)]),
+        : ['  Not converted:', ...noteLines(translation.stays)]),
     ];
     const nothingNew =
       plan.files.length === 0 || (savedCopy !== null && sameFiles(plan.files, savedCopy.files));

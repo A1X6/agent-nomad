@@ -10,6 +10,7 @@ import type {
   SkillFile,
   ToolAccess,
   VariableText,
+  WritingNote,
 } from '../portable.ts';
 import { jsonFile } from '../shared/file-gathering.ts';
 import { addHooks, commandText, readHooks, scriptFiles, type HookFolder } from '../shared/hooks.ts';
@@ -394,7 +395,7 @@ function write(
   saved: readonly CollectedFile[],
 ): ReturnType<SetupTranslator['write']> {
   const files: CollectedFile[] = [];
-  const lost: { label: string; reason: string }[] = [];
+  const lost: WritingNote[] = [];
   const servers: Record<string, unknown> = {};
   const rules: PortableRule[] = [];
   const base = own(scope);
@@ -455,7 +456,11 @@ function write(
         const tools = part.access?.actions.flatMap(toolsOf).join(', ');
         const color = Object.entries(COLORS).find(([, hex]) => hex === part.color)?.[0];
         if (part.access?.kind === 'only' && tools === '') {
-          lose('it has no tools, which Claude Code does not start');
+          lost.push({
+            label,
+            reason: 'it has no tools, which Claude Code does not start',
+            whole: true,
+          });
           break;
         }
         files.push(

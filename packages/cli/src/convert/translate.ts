@@ -36,7 +36,7 @@ export interface Translation {
   readonly files: readonly CollectedFile[];
   /** Things that came along, but not all of them. */
   readonly partly: readonly ConversionNote[];
-  /** Things that stay with the first agent. */
+  /** Things, or single ones of several in it, that did not come along at all. */
   readonly stays: readonly ConversionNote[];
 }
 
@@ -111,7 +111,9 @@ export function translateSetup(input: {
     partly.push(...[...read.lost, ...lacked].map((reason) => ({ label, reason })));
   }
   const written = to.translator.write(oncePerName(parts, partly), scope, saved);
-  partly.push(...written.lost);
+  for (const { label, reason, whole } of written.lost) {
+    (whole === true ? stays : partly).push({ label, reason });
+  }
 
   const files = [...written.files];
   const values = env === undefined ? null : parseEnvSection(env.content);

@@ -140,10 +140,17 @@ export interface NamedPart {
   readonly part: PortablePart;
 }
 
+/** @public what a translator's `write` says of a part */
+export interface WritingNote {
+  readonly label: string;
+  readonly reason: string;
+  readonly whole?: true;
+}
+
 interface Written {
   readonly files: readonly CollectedFile[];
-  /** What could not be written, or only in part, with why. */
-  readonly lost: readonly { readonly label: string; readonly reason: string }[];
+  /** What could not be written, or only in part, with why; `whole`: nothing of that part is there. */
+  readonly lost: readonly WritingNote[];
 }
 
 /** An adapter's half of a conversion. Pure: portable files in and out, no questions. */

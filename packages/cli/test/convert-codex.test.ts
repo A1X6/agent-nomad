@@ -107,7 +107,7 @@ describe('to Codex', () => {
   });
 
   it('a command is a skill only the user starts; one with single arguments is named', () => {
-    const { files, partly } = toCodex([
+    const { files, partly, stays } = toCodex([
       collected('commands/git/save.md', '---\ndescription: Save it\n---\nSave: $ARGUMENTS'),
       collected('commands/fix.md', 'Fix $0 on $1'),
       collected('commands/tidy.md', 'Tidy'),
@@ -122,8 +122,8 @@ describe('to Codex', () => {
       'skills/tidy/SKILL.md',
     ]);
     expect(partly).toContain('start it with $git-save');
-    expect(partly).toContain('fix (command): not converted: it takes single arguments ($1)');
-    expect(partly).toContain('tidy (command): not converted: there is another skill');
+    expect(stays).toContain('fix (command): it takes single arguments ($1)');
+    expect(stays).toContain('tidy (command): there is another skill');
     // Back again it is the command it was.
     const back = fromCodex(files);
     expect(text(back.files, 'commands/git/save.md')).toBe(
@@ -137,7 +137,7 @@ describe('to Codex', () => {
         `agents/${name}.md`,
         `---\nname: ${name}\ndescription: d\n${more}---\nBe 'strict'.`,
       );
-    const { files, partly } = toCodex([
+    const { files, partly, stays } = toCodex([
       agent('free', 'maxTurns: 3\n'),
       agent('reader', 'tools: Read, Grep\n'),
       agent('quiet', 'disallowedTools: Bash\n'),
@@ -152,14 +152,14 @@ describe('to Codex', () => {
       developer_instructions: "Be 'strict'.\n",
       features: { shell_tool: false },
     });
-    expect(partly).toContain('reader (agent): not converted: Codex cannot limit an agent');
-    expect(partly).toContain('careful (agent): not converted');
-    expect(partly).toContain('worker (agent): Codex has an agent called worker');
+    expect(stays).toContain('reader (agent): Codex cannot limit an agent');
+    expect(stays).toContain('careful (agent): Codex cannot limit');
+    expect(stays).toContain('worker (agent): Codex has an agent called worker');
     expect(partly).toContain('free (agent): left out: its limit of steps');
   });
 
   it('servers keep their keys where Codex takes them, and the rest is named', () => {
-    const { files, partly } = toCodex([
+    const { files, partly, stays } = toCodex([
       collectedJson('.agentnomad/claude.json', {
         mcpServers: {
           db: { command: 'db', args: ['-v'], env: { KEY: '${KEY}', MODE: 'ro', URL: 'x/${HOST}' } },
@@ -202,8 +202,8 @@ describe('to Codex', () => {
     });
     expect(partly).toContain('db: set URL yourself: Codex cannot make it from HOST');
     expect(partly).toContain('its header X-C is left out');
-    expect(partly).toContain('argued: not converted: Codex cannot fill in KEY in a command');
-    expect(partly).toContain('placed: not converted: Codex cannot fill in HOST in an address');
+    expect(stays).toContain('argued: Codex cannot fill in KEY in a command');
+    expect(stays).toContain('placed: Codex cannot fill in HOST in an address');
   });
 
   it('what asks or denies comes along or is named; what allows never does', () => {

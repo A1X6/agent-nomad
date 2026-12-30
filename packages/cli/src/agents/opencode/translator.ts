@@ -11,6 +11,7 @@ import type {
   SkillFile,
   ToolAccess,
   VariableText,
+  WritingNote,
 } from '../portable.ts';
 import { HOME_PREFIX } from '../shared/bundle-paths.ts';
 import { jsonFile } from '../shared/file-gathering.ts';
@@ -441,7 +442,7 @@ function write(
   saved: readonly CollectedFile[],
 ): ReturnType<SetupTranslator['write']> {
   const files: CollectedFile[] = [];
-  const lost: { label: string; reason: string }[] = [];
+  const lost: WritingNote[] = [];
   const base = own(scope);
   const configs = saved.flatMap((file) => {
     const config = CONFIG_PATHS.has(file.path) ? configIn(file) : null;
@@ -473,6 +474,7 @@ function write(
 
   for (const { label, part } of parts) {
     const lose = (reason: string) => lost.push({ label, reason });
+    const refuse = (reason: string) => lost.push({ label, reason, whole: true });
     switch (part.kind) {
       case 'instructions':
         files.push(textFile('AGENTS.md', part.text));
@@ -481,7 +483,7 @@ function write(
         const { from } = part;
         const path = from === 'setup' ? base + part.path : part.path;
         if (!isDocument(path)) {
-          lose('OpenCode reads only text files here');
+          refuse('OpenCode reads only text files here');
           break;
         }
         files.push(textFile(from === 'home' ? HOME_PREFIX + path : path, part.text));
@@ -517,7 +519,7 @@ function write(
       }
       case 'agent':
         if (BUILT_IN_AGENTS.has(part.name)) {
-          lose(`OpenCode has an agent called ${part.name} of its own; give yours another name`);
+          refuse(`OpenCode has an agent called ${part.name} of its own; give yours another name`);
           break;
         }
         files.push(
