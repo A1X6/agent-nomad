@@ -58,6 +58,15 @@ function wantedPlugins(files: RestorePlanContext['files']): WantedPlugins {
   return { plugins, sources };
 }
 
+/** Why a command failed, by what it said: its error, else the first line that is no warning. */
+function reasonIn(output: string): string {
+  const lines = output.split('\n').map((line) => line.trim());
+  const said =
+    lines.find((line) => /^error\b/i.test(line)) ??
+    lines.find((line) => line !== '' && !/^warning\b/i.test(line));
+  return printableLine(said ?? 'no reason given');
+}
+
 export interface PluginsDeps {
   /** Codex's command; `null`: it is not on this PC. */
   readonly cli: () => Promise<ProgramCli | null>;
@@ -114,8 +123,7 @@ export async function planPlugins(
     const failed: string[] = [];
     const run = async (args: readonly string[]) => {
       const done = await cli.run(['plugin', ...args], deps.baseDir);
-      const said = `${done.stderr}\n${done.stdout}`.split('\n').find((line) => line.trim() !== '');
-      return done.exitCode === 0 ? null : printableLine((said ?? 'no reason given').trim());
+      return done.exitCode === 0 ? null : reasonIn(`${done.stderr}\n${done.stdout}`);
     };
     const used = new Set(plugins.map((id) => id.slice(id.indexOf('@') + 1)));
     const sources = new Map<string, string | null>();

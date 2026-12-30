@@ -296,18 +296,15 @@ it.skipIf(!enabled)(
           `[url "${pathToFileURL(source).href}"]\n\tinsteadOf = ${address}.git\n\tinsteadOf = ${address}\n`,
         );
       }
-      const added = await codex(one, 'plugin', 'marketplace', 'add', 'agentnomad-test/plugins');
-      console.log('marketplace add', added);
-      console.log('plugin add', await codex(one, 'plugin', 'add', 'fmt@acme', '--json'));
-      console.log(await read(at(one, '.codex/config.toml')));
+      ok(await codex(one, 'plugin', 'marketplace', 'add', 'agentnomad-test/plugins'));
+      ok(await codex(one, 'plugin', 'add', 'fmt@acme'));
       ok(await one.run(['register', ...LOGIN, '--yes'], stdin));
       ok(await one.run(['push', '--agent', 'codex', '--global', '--yes']));
       ok(await two.run(['login', ...LOGIN], stdin));
       const pulled = ok(await two.run(['pull', '--agent', 'codex', '--global', ...YES]));
-      console.log(pulled.stdout, pulled.stderr);
       const listed = ok(await codex(two, 'plugin', 'list', '--json')).stdout;
-      console.log(listed);
       expect(pulled.stdout).toContain('Installed fmt@acme');
+      expect(listed).toContain('"fmt@acme"');
       expect(existsSync(at(two, '.codex/plugins/cache/acme/fmt'))).toBe(true);
       const again = ok(await two.run(['pull', '--agent', 'codex', '--global', ...YES]));
       expect(again.stdout).not.toContain('Plugins to install');

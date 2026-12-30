@@ -43,6 +43,7 @@ export { createCodexAdapter } from './agents/codex/codex-adapter.ts';
 export { splitLocal, variablesIn } from './agents/codex/codex-config.ts';
 export { CODEX_CONTENTS } from './agents/codex/codex-contents.data.ts';
 export { CODEX_PATHS } from './agents/codex/codex-paths.data.ts';
+export { planPlugins } from './agents/codex/plugins.ts';
 export { codexHome } from './agents/codex/detector.ts';
 export { CODEX_ITEMS } from './agents/codex/setup-items.ts';
 export * from './agents/opencode/collector.ts';
