@@ -62,6 +62,6 @@ describe('agentnomad agents (T28 done-when)', () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('✗ Claude Code  not found on this PC');
     expect(result.stdout).toContain('✗ OpenCode  not found on this PC');
-    expect(result.stdout).toContain('0 of 2 supported agents found on this PC.');
+    expect(result.stdout).toContain('0 of 3 supported agents found on this PC.');
   });
 });

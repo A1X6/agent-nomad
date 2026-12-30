@@ -1,16 +1,10 @@
 import { sameBytes, type BundleFile } from '@agentnomad/contracts';
-import { editJsonText, hasUnsafeNumber } from '@agentnomad/core';
+import { hasUnsafeNumber, settingsFormatOf, settingsText } from '@agentnomad/core';
 
 import type { CollectedFile, ItemGroup, SetupItem, SetupItems } from '../agents/adapter.ts';
 import { ENV_BUNDLE_PATH, envSectionFile, parseEnvSection } from '../env/env-section.ts';
 import { toBundleFiles, rawFiles } from '../push/bundle-files.ts';
-import {
-  canonicalJson,
-  holdsComments,
-  isJsonObject,
-  joinJsonParts,
-  settingsObject,
-} from '../system/json.ts';
+import { canonicalJson, isJsonObject, joinJsonParts, settingsObject } from '../system/json.ts';
 
 /*
  * A setup as single things (a skill, an MCP server, a setting) that can be added, updated or
@@ -76,13 +70,13 @@ export function splitSetup(rules: SetupItems, files: readonly CollectedFile[]): 
 export const holdsPicked = (rules: SetupItems, files: readonly CollectedFile[]): boolean =>
   rules.pickedOnly !== undefined && rules.split(files).some((item) => item.pickedOnly === true);
 
-/** The file as a JSON object; `null` also when writing it back would change a number in it. */
+/** The settings file as an object; `null` also when writing it back would change a number in it. */
 function jsonObjectIn(file: CollectedFile): Record<string, unknown> | null {
-  const value = settingsObject(file.content);
+  const value = settingsObject(file.content, file.path);
   return value === null || hasUnsafeNumber(value) ? null : value;
 }
 
-/** Whether two files say the same: the same bytes, or the same JSON object. */
+/** Whether two files say the same: the same bytes, or the same settings. */
 export function sameContent(a: CollectedFile, b: CollectedFile): boolean {
   if (sameBytes(a.content, b.content)) return true;
   const [left, right] = [jsonObjectIn(a), jsonObjectIn(b)];
@@ -99,17 +93,6 @@ export function sameFiles(a: readonly CollectedFile[], b: readonly CollectedFile
   });
 }
 
-/**
- * The text of a joined file: `whole` changed to say `joined` when it holds comments, so they
- * stay; plain JSON is written anew.
- */
-function jsonTextFor(whole: CollectedFile | undefined, joined: unknown): string {
-  const text = whole === undefined ? '' : new TextDecoder().decode(whole.content);
-  const plain = `${JSON.stringify(joined, null, 2)}\n`;
-  if (!isJsonObject(joined) || !holdsComments(text)) return plain;
-  return editJsonText(text, joined) ?? plain;
-}
-
 /** `files` with the comments of `before`, where a settings file there says the same or less. */
 export const withComments = (
   files: readonly CollectedFile[],
@@ -118,11 +101,9 @@ export const withComments = (
   files.map((file) => {
     const old = before.find((each) => each.path === file.path);
     const value = old === undefined ? null : jsonObjectIn(file);
-    return old === undefined ||
-      value === null ||
-      !holdsComments(new TextDecoder().decode(old.content))
-      ? file
-      : { ...file, content: new TextEncoder().encode(jsonTextFor(old, value)) };
+    if (old === undefined || value === null) return file;
+    const content = settingsFormatOf(file.path).edit(new TextDecoder().decode(old.content), value);
+    return content === undefined ? file : { ...file, content: new TextEncoder().encode(content) };
   });
 
 /** One copy and the ids of the things to take from it. */
@@ -133,7 +114,7 @@ export interface Taking {
 
 /**
  * The files of the chosen things of each copy, put together. A file whose every part comes
- * from one copy is that copy's file, byte for byte; a JSON file with parts of both, or only some
+ * from one copy is that copy's file, byte for byte; a settings file with parts of both, or only some
  * of its parts, is written again. Where two copies give the same thing, the earlier one wins.
  */
 export function joinSetups(takings: readonly Taking[]): CollectedFile[] {
@@ -162,8 +143,13 @@ export function joinSetups(takings: readonly Taking[]): CollectedFile[] {
       (before, value, index) => (index === 0 ? value : joinJsonParts(before, value)),
       null,
     );
+    if (!isJsonObject(joined)) return [first.file];
+    // Changed in the whole file it is from, so the comments there stay.
     const whole = takings[copy]?.from.files.find((file) => file.path === path);
-    return [{ ...first.file, content: new TextEncoder().encode(jsonTextFor(whole, joined)) }];
+    const before = whole === undefined ? undefined : new TextDecoder().decode(whole.content);
+    return [
+      { ...first.file, content: new TextEncoder().encode(settingsText(path, joined, before)) },
+    ];
   });
 }
 

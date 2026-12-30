@@ -3,8 +3,8 @@ name: Agent drift check
 # T41: every week, compare each agent's data file with that agent's newest version: its docs,
 # what a fresh install creates, its settings, and its release notes since the version the data
 # file was reviewed against. Findings go into one open GitHub issue per agent, labelled `drift`
-# (Claude Code) or `drift-opencode`; nothing is filed when there is nothing to do. A broken check fails the
-# run, so GitHub emails the owner.
+# (Claude Code), `drift-opencode` or `drift-codex`; nothing is filed when there is nothing to do.
+# A broken check fails the run, so GitHub emails the owner.
 on:
   schedule:
     - cron: '0 6 * * 1' # Mondays, 06:00 UTC
@@ -23,6 +23,7 @@ on:
       - 'packages/cli/src/agents/claude-code/claude-code-paths.data.ts'
       - 'packages/cli/src/agents/claude-code/reviewed-settings.ts'
       - 'packages/cli/src/agents/opencode/opencode-paths.data.ts'
+      - 'packages/cli/src/agents/codex/codex-paths.data.ts'
       - 'packages/cli/src/agents/notices.ts'
 
 permissions:
@@ -50,6 +51,9 @@ jobs:
           - agent: opencode
             name: OpenCode
             package: '@opencode/cli'
+          - agent: codex
+            name: Codex
+            package: '@openai/codex'
     steps:
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -91,6 +95,18 @@ jobs:
           mkdir -p "$HOME/.config/opencode"
           ls -A "$HOME/.config/opencode" | tee "$RUNNER_TEMP/fresh/entries.txt"
 
+      - name: Run Codex in an empty home
+        if: matrix.agent == 'codex'
+        run: |
+          export HOME="$RUNNER_TEMP/home" CODEX_HOME="$RUNNER_TEMP/codex"
+          mkdir -p "$HOME" "$CODEX_HOME"
+          unset OPENAI_API_KEY CODEX_API_KEY
+          codex --version
+          timeout 60 codex doctor < /dev/null || true
+          timeout 60 codex mcp list < /dev/null || true
+          timeout 60 codex exec --skip-git-repo-check hello < /dev/null || true
+          ls -A "$CODEX_HOME" | tee "$RUNNER_TEMP/fresh/entries.txt"
+
       - name: Keep the listing
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -119,6 +135,9 @@ jobs:
           - agent: opencode
             name: OpenCode
             label: drift-opencode
+          - agent: codex
+            name: Codex
+            label: drift-codex
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

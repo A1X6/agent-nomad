@@ -1,40 +1,21 @@
-import { readdir, realpath, stat } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 
-import { MAX_BUNDLE_BYTES } from '@agentnomad/contracts';
-
-import { formatSize } from '../../ui/format-size.ts';
 import type { CollectedFile, CollectOptions, Collector, ScopeTarget } from '../adapter.ts';
 import { pathsOf } from '../shared/detector-system.ts';
-import {
-  bundlePathInside,
-  createFileGatherer,
-  uniqueByPath,
-  type FileGatherer,
-} from '../shared/file-gathering.ts';
-import { folderFiles } from '../shared/folder-files.ts';
-import { homeFilesIn, homeProgramReason } from '../shared/home-programs.ts';
+import { createFileGatherer, uniqueByPath, type FileGatherer } from '../shared/file-gathering.ts';
+import { HOME_PREFIX } from '../shared/bundle-paths.ts';
+import { nameHomePrograms } from '../shared/home-programs.ts';
+import { namedFolderFiles, type PlaceContext } from '../shared/named-places.ts';
 import type { ProgramCli } from '../shared/program-cli.ts';
-import {
-  isNamed,
-  pointedToBy,
-  skillFilesOf,
-  type NamedFolder,
-  type PlaceContext,
-} from './named-files.ts';
+import { isNamed, pointedToBy, skillFilesOf } from './named-files.ts';
 import { configIn, programsIn } from './opencode-config.ts';
 import { OPENCODE_PATHS as DATA } from './opencode-paths.data.ts';
-import { HOME_PREFIX, isDocument, isRefused, SKIPPED_NAMES } from './restore-rules.ts';
+import { isDocument, isRefused, SKIPPED_NAMES } from './restore-rules.ts';
 
 export interface CollectorOptions extends PlaceContext {
   /** Finds `git` (`findGit`), so an ignored file of a named folder never comes along. */
   readonly git: () => Promise<ProgramCli | null>;
 }
-
-/** Never from a named folder: clutter, and `.env` files (keys), whatever git says of them. */
-const isSkipped = (path: string) =>
-  path
-    .split('/')
-    .some((part) => SKIPPED_NAMES.has(part) || /^\.env(\.(?!example$).*)?$/i.test(part));
 
 /**
  * The OpenCode collector, for the global setup (its config folder and the skills agents share) and
@@ -82,41 +63,6 @@ export function createOpencodeCollector(context: CollectorOptions): Collector {
     return found;
   }
 
-  /** What a folder the settings name adds to the setup; what cannot come along is said. */
-  async function filesOfFolder(
-    folder: NamedFolder,
-    target: ScopeTarget,
-    onSkipped: (what: string, reason: string) => void,
-  ): Promise<CollectedFile[]> {
-    if (!(await stat(folder.nativePath).catch(() => null))?.isDirectory()) {
-      onSkipped(folder.what, 'there is no such folder on this PC');
-      return [];
-    }
-    // The folder of a project may be a link: it must stay inside the project, as its files must.
-    const within = target.kind === 'project' ? target.projectDir : folder.nativePath;
-    const { files } = await folderFiles(await realpath(folder.nativePath), {
-      platform: context.platform,
-      homedir: context.homedir,
-      git: await context.git(),
-      skippedNames: SKIPPED_NAMES,
-      isSkipped,
-      within,
-      onSkipped: (file, reason) => {
-        onSkipped(`${folder.what}: ${file}`, reason);
-      },
-    });
-    const skills = folder.kind === 'skills' ? skillFilesOf(files.map((file) => file.path)) : null;
-    const taken = files.filter((file) => skills === null || skills.has(file.path));
-    if (taken.reduce((total, file) => total + file.content.byteLength, 0) > MAX_BUNDLE_BYTES) {
-      onSkipped(
-        folder.what,
-        `its files are over the ${formatSize(MAX_BUNDLE_BYTES)} a saved setup can hold`,
-      );
-      return [];
-    }
-    return taken.map((file) => ({ ...file, path: `${folder.bundlePath}/${file.path}` }));
-  }
-
   /** What the settings among `found` point to. */
   async function named(
     target: ScopeTarget,
@@ -139,8 +85,18 @@ export function createOpencodeCollector(context: CollectorOptions): Collector {
         if (file) more.push(file);
       }
     }
+    const git = pointed.folders.length === 0 ? null : await context.git();
     for (const folder of pointed.folders) {
-      more.push(...(await filesOfFolder(folder, target, onSkipped)));
+      more.push(
+        ...(await namedFolderFiles(folder, {
+          ...context,
+          target,
+          git,
+          skippedNames: SKIPPED_NAMES,
+          ...(folder.kind === 'skills' && { pick: skillFilesOf }),
+          onSkipped,
+        })),
+      );
     }
     // By pull's own rule, so nothing is saved that pull would refuse.
     const allowed = isNamed(
@@ -148,29 +104,6 @@ export function createOpencodeCollector(context: CollectorOptions): Collector {
       more.map((file) => file.path),
     );
     return more.filter((file) => allowed(file.path) && !isRefused(target.kind, file.path));
-  }
-
-  /** Names each program of the user's own the settings start that this setup does not hold. */
-  async function namePrograms(
-    target: ScopeTarget,
-    found: readonly CollectedFile[],
-    onSkipped: (what: string, reason: string) => void,
-  ): Promise<void> {
-    const saved = new Set(found.map((file) => file.path));
-    const folder = target.kind === 'global' ? context.baseDir : target.projectDir;
-    for (const file of found) {
-      for (const { what, words } of programsIn(configIn(file) ?? {})) {
-        for (const { native, shown } of await homeFilesIn(words, context)) {
-          const inside = bundlePathInside(path, folder, native);
-          const inHome = bundlePathInside(path, context.homedir, native);
-          // One in the project is there on the other PC too.
-          if (inside !== null && (target.kind === 'project' || saved.has(inside))) continue;
-          if (inHome === null || !saved.has(HOME_PREFIX + inHome)) {
-            onSkipped(what, homeProgramReason(shown));
-          }
-        }
-      }
-    }
   }
 
   return {
@@ -197,7 +130,19 @@ export function createOpencodeCollector(context: CollectorOptions): Collector {
         options.onSkipped?.(what, reason),
       );
       const all = uniqueByPath([...found, ...elsewhere]);
-      if (options.onSkipped) await namePrograms(target, all, options.onSkipped);
+      if (options.onSkipped) {
+        await nameHomePrograms(
+          all.flatMap((file) => programsIn(configIn(file) ?? {})),
+          {
+            homedir: context.homedir,
+            platform: context.platform,
+            target: target.kind,
+            folder: target.kind === 'global' ? context.baseDir : target.projectDir,
+            saved: new Set(all.map((file) => file.path)),
+          },
+          options.onSkipped,
+        );
+      }
       return all;
     },
   };

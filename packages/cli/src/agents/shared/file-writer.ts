@@ -81,9 +81,9 @@ export function createFileWriter(options: FileWriterOptions) {
     homeDir: options.homedir,
   });
   const strategies = createMergeStrategies(options.now ? { now: options.now } : {});
-  /** Claude Code's settings and MCP files are JSON: the one merge its files need (SOLID-07). */
+  /** Settings files are merged by key; which kinds there are is core's (SOLID-07). */
   const mergeChoices: MergeChoices = {
-    merges: [strategies.jsonMerge],
+    merges: [strategies.jsonMerge, strategies.tomlMerge],
     fallback: strategies.textSideBySide,
     overwrite: strategies.overwrite,
   };

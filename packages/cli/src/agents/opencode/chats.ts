@@ -116,13 +116,6 @@ export function chatItem(id: string, file: CollectedFile): SetupItem {
   return { ...common, id: chatItemId(id), label: chatLabel(id, saved, size) };
 }
 
-/** The newest chats first. */
-export function byDate(a: SetupItem, b: SetupItem): number {
-  const date = ({ files: [file] }: SetupItem) =>
-    (file === undefined ? null : savedIn(file))?.updatedAt ?? '';
-  return date(a) === date(b) ? 0 : date(a) > date(b) ? -1 : 1;
-}
-
 export interface ChatsDeps {
   readonly sessions: () => Promise<OpencodeSessions | null>;
   /** Where the backup of a replaced chat goes: OpenCode's config folder. */

@@ -17,16 +17,21 @@ import { pathsOf } from '../shared/detector-system.ts';
 import {
   CHATS_GROUP,
   CHATS_PREFIX,
+  chatConflictMessage,
   chatItemId,
   chatLabel,
+  chatStep,
   chatThing,
   eachOf,
   MAX_CHAT_BYTES,
   oneLine,
   packed,
+  PRIVATE_FILE,
   savedIn,
   tooLarge,
   unpacked,
+  wholeLines,
+  type ChatStep,
   type Saved,
 } from '../shared/saved-chats.ts';
 import { findProjectFolder, type ProjectFolderInput } from './auto-memory.ts';
@@ -138,9 +143,6 @@ async function chatsIn(path: PlatformPath, dir: string, prefix: string): Promise
   });
 }
 
-/** `content` without a last line that is still being written. */
-const wholeLines = (content: Buffer) => content.subarray(0, content.lastIndexOf(0x0a) + 1);
-
 /**
  * The chats the user may pick: of every project for a global setup, of this one for a project.
  * One too large to save is named with why. Only wanted ones are read.
@@ -231,25 +233,8 @@ export function byProjectAndDate(a: SetupItem, b: SetupItem): number {
   return left.date === right.date ? 0 : left.date > right.date ? -1 : 1;
 }
 
-/** What to do with a saved chat here. */
-type Step =
-  /** `extends`: this PC's copy is the start of the saved one, so nothing here is lost. */
-  | 'write'
-  | 'extends'
-  /** The same, or this PC's copy goes on after the saved one. */
-  | 'keep'
-  /** Each goes on in its own way. */
-  | 'differs';
-
-const startsWith = (longer: Uint8Array, start: Uint8Array) =>
-  Buffer.from(longer.buffer, longer.byteOffset, start.byteLength).equals(start);
-
-async function stepFor(native: string, saved: Uint8Array): Promise<Step> {
-  const here = await readFile(native).catch(() => null);
-  if (here === null) return 'write';
-  if (here.byteLength >= saved.byteLength) return startsWith(here, saved) ? 'keep' : 'differs';
-  return startsWith(saved, here) ? 'extends' : 'differs';
-}
+const stepFor = async (native: string, saved: Uint8Array): Promise<ChatStep> =>
+  chatStep(await readFile(native).catch(() => null), saved);
 
 /** The lines of both, each once, in the order they were typed. */
 export function mergedPrompts(here: string, saved: string): string {
@@ -269,9 +254,6 @@ export function mergedPrompts(here: string, saved: string): string {
   const all = [...timed(mine), ...timed(added)].sort((a, b) => a.time - b.time);
   return `${all.map(({ line }) => line).join('\n')}\n`;
 }
-
-/** Only the user reads their chats, as Claude Code writes them. */
-const PRIVATE = { mode: 0o600, dirMode: 0o700 } as const;
 
 /**
  * Claude Code deletes chats not touched for a while (30 days unless set) and `--continue` opens
@@ -368,7 +350,7 @@ export async function planChats(
     if ((await stepFor(path.join(dir, `${id}.jsonl`), content)) === 'differs') {
       const answer = await context.askConflict?.(file.path, {
         overwriteAllowed: true,
-        message: `The chat "${printableLine(saved.title)}" went on in its own way on both PCs. Overwrite puts the saved one here and keeps yours as a backup; Merge and Skip leave yours as it is.`,
+        message: chatConflictMessage(saved.title),
       });
       if ((answer ?? context.conflictAnswer) === 'overwrite') overwrite.add(id);
     }
@@ -406,7 +388,7 @@ export async function planChats(
         report.warnings.push(...done.warnings);
         if (done.written.length === 0) return;
       } else {
-        await writeFileAtomically(native, content, { ...PRIVATE, platform: deps.platform });
+        await writeFileAtomically(native, content, { ...PRIVATE_FILE, platform: deps.platform });
       }
       const time = new Date(Math.min(now, Math.max(Date.parse(saved.updatedAt), now - OLDEST_MS)));
       await utimes(native, time, time);
@@ -446,7 +428,7 @@ export async function planChats(
       if (merged === text(before)) return false;
       try {
         await writeFileAtomically(native, merged, {
-          ...PRIVATE,
+          ...PRIVATE_FILE,
           platform: deps.platform,
           beforeRename: async () => {
             if (!Buffer.from(before).equals(await read())) throw new PromptsChangedError();

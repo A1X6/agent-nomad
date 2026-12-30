@@ -12,6 +12,7 @@ import type {
   VariableText,
 } from '../portable.ts';
 import { jsonFile } from '../shared/file-gathering.ts';
+import { addHooks, commandText, readHooks, scriptFiles, type HookFolder } from '../shared/hooks.ts';
 import { readMarkdown, writeMarkdown } from '../shared/frontmatter.ts';
 import { isPlainName, leftOutSettings, segments, textFile, textOf } from '../shared/translation.ts';
 import {
@@ -304,6 +305,47 @@ function readServer(item: SetupItem): Reading {
   );
 }
 
+/** `~/.claude/` as a hook's command writes it, and a project's `.claude/`. */
+const HOOK_FOLDER: HookFolder = {
+  pattern:
+    /(?:"\$\{?CLAUDE_PROJECT_DIR\}?"|\$\{?CLAUDE_PROJECT_DIR\}?|\{\{HOME\}\}|~|\$\{?HOME\}?|%USERPROFILE%)[\\/]\.claude[\\/](?:hooks[\\/])?/g,
+  ownVariables: /CLAUDE_/,
+};
+
+function readHookItem(item: SetupItem, scope: Scope): Reading {
+  const settings = item.files.flatMap((file) =>
+    /settings(\.local)?\.json$/.test(file.path) ? [settingsObject(file.content) ?? {}] : [],
+  );
+  const read = settings.map((each) => readHooks(each['hooks'], HOOK_FOLDER));
+  const hooks = read.flatMap((each) => each.hooks);
+  const lost = read.flatMap((each) => each.lost);
+  if (settings.some((each) => each['statusLine'] ?? each['subagentStatusLine'])) {
+    lost.push('the status line is a program written for Claude Code');
+  }
+  if (hooks.length === 0) return { reason: [...new Set(lost)].join('; ') || whyItStays(item) };
+  const base = own(scope);
+  const scripts = item.files.filter((file) => !/settings(\.local)?\.json$/.test(file.path));
+  const inside = scripts.filter(
+    (file) => file.path.startsWith(base) && !file.path.startsWith(HOME_SCRIPTS_PREFIX),
+  );
+  if (inside.length < scripts.length) {
+    lost.push('scripts elsewhere in your home folder stay where they are; have them on each PC');
+  }
+  return {
+    parts: [
+      {
+        kind: 'hooks',
+        hooks,
+        scripts: inside.map((file) => ({
+          ...file,
+          path: file.path.slice(base.length).replace(/^hooks\//, ''),
+        })),
+      },
+    ],
+    lost: [...new Set(lost)],
+  };
+}
+
 const EFFECTS = ['allow', 'ask', 'deny'] as const;
 
 function readPermissions(item: SetupItem, scope: Scope): Reading {
@@ -342,6 +384,10 @@ function ruleNames() {
   };
 }
 
+/** The folder of a project's hook scripts, wherever in the project Claude Code runs them. */
+const projectHooks = (form: 'plain' | 'quoted') =>
+  `${form === 'quoted' ? '"$CLAUDE_PROJECT_DIR"' : '$CLAUDE_PROJECT_DIR'}/.claude/hooks/`;
+
 function write(
   parts: readonly NamedPart[],
   scope: Scope,
@@ -353,6 +399,10 @@ function write(
   const rules: PortableRule[] = [];
   const base = own(scope);
   const nameRule = ruleNames();
+  const settingsPath = `${base}settings.json`;
+  const settings: Record<string, unknown> = {};
+  const here = saved.find((file) => file.path === settingsPath);
+  const before = (here === undefined ? null : settingsObject(here.content)) ?? {};
 
   for (const { label, part } of parts) {
     const lose = (reason: string) => lost.push({ label, reason });
@@ -449,6 +499,14 @@ function write(
       case 'permissions':
         rules.push(...part.rules);
         break;
+      case 'hooks': {
+        const folder = scope === 'global' ? () => '{{HOME}}/.claude/hooks/' : projectHooks;
+        settings['hooks'] = addHooks(settings['hooks'] ?? before['hooks'], part.hooks, (hook) => ({
+          command: commandText(hook.command, folder),
+        }));
+        files.push(...scriptFiles(part, `${base}hooks/`));
+        break;
+      }
     }
   }
 
@@ -460,10 +518,8 @@ function write(
     );
   }
   if (rules.length > 0) {
-    const path = `${base}settings.json`;
-    const here = saved.find((file) => file.path === path);
-    const before = here === undefined ? undefined : settingsObject(here.content)?.['permissions'];
-    const permissions: Record<string, unknown> = { ...(isJsonObject(before) ? before : {}) };
+    const mine = before['permissions'];
+    const permissions: Record<string, unknown> = { ...(isJsonObject(mine) ? mine : {}) };
     for (const effect of EFFECTS) {
       const mine = strings(permissions[effect]);
       const known = new Set(mine.map((rule) => canonicalJson(readRule(rule, effect, scope))));
@@ -475,14 +531,16 @@ function write(
       const list = [...new Set([...mine, ...added])];
       if (list.length > 0) permissions[effect] = list;
     }
-    files.push(jsonFile(path, { permissions }));
+    settings['permissions'] = permissions;
   }
+  if (Object.keys(settings).length > 0) files.push(jsonFile(settingsPath, settings));
   return { files, lost };
 }
 
 export const CLAUDE_CODE_TRANSLATOR: SetupTranslator = {
   read(item, scope, all) {
     const { id, group } = item;
+    if (id === 'hooks') return readHookItem(item, scope);
     if (STAYS.ids[id] !== undefined) return { reason: whyItStays(item) };
     if (id.startsWith('instructions/')) return readInstructions(item, scope, all);
     if (id.startsWith('rules/')) return readRules(item, scope);

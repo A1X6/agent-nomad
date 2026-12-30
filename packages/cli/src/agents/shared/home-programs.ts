@@ -1,5 +1,7 @@
 import { stat } from 'node:fs/promises';
 
+import type { ScopeTarget } from '../adapter.ts';
+import { HOME_PREFIX } from './bundle-paths.ts';
 import { pathsOf } from './detector-system.ts';
 import { bundlePathInside } from './file-gathering.ts';
 
@@ -32,3 +34,32 @@ export async function homeFilesIn(
 /** What push says of such a program. */
 export const homeProgramReason = (shown: string): string =>
   `it runs ${shown}, which agentnomad does not save; have it on the other PC too`;
+
+/**
+ * Names each program of the user's own that the settings start and this setup does not hold.
+ * `saved`: the setup's bundle paths; `folder`: where a setup of this kind is.
+ */
+export async function nameHomePrograms(
+  programs: readonly { readonly what: string; readonly words: readonly string[] }[],
+  setup: {
+    readonly homedir: string;
+    readonly platform: NodeJS.Platform;
+    readonly target: ScopeTarget['kind'];
+    readonly folder: string;
+    readonly saved: ReadonlySet<string>;
+  },
+  onSkipped: (what: string, reason: string) => void,
+): Promise<void> {
+  const path = pathsOf(setup.platform);
+  for (const { what, words } of programs) {
+    for (const { native, shown } of await homeFilesIn(words, setup)) {
+      const inside = bundlePathInside(path, setup.folder, native);
+      const inHome = bundlePathInside(path, setup.homedir, native);
+      // One in the project is there on the other PC too.
+      if (inside !== null && (setup.target === 'project' || setup.saved.has(inside))) continue;
+      if (inHome === null || !setup.saved.has(HOME_PREFIX + inHome)) {
+        onSkipped(what, homeProgramReason(shown));
+      }
+    }
+  }
+}

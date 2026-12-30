@@ -7,19 +7,17 @@
  * set. Fails (exit 1) when a source cannot be fetched or no longer looks as expected, so a broken
  * check is noticed instead of quietly finding nothing.
  */
-import * as z from 'zod';
-
-import { compareVersions } from '../../src/agents/notices.ts';
 import { OPENCODE_PATHS } from '../../src/agents/opencode/opencode-paths.data.ts';
+import { agentDriftReport, agentReportMarkdown, namesInDocs } from './agent-drift.ts';
+import { opencodeDriftSpec } from './opencode-drift.ts';
 import {
-  docsNames,
-  opencodeDriftReport,
-  opencodeReportMarkdown,
-  ReleaseSchema,
-  releaseVersion,
-  schemaSettings,
-} from './opencode-drift.ts';
-import { fetchText, freshEntries, latestVersion, publishReport } from './run.ts';
+  fetchReleases,
+  fetchSettings,
+  fetchText,
+  freshEntries,
+  latestVersion,
+  publishReport,
+} from './run.ts';
 
 /** The pages that say where OpenCode keeps things. */
 const DOCS_PAGES = [
@@ -37,47 +35,29 @@ const DOCS_PAGES = [
   'cli/plugins',
   'cli/keybinds',
 ];
-const RELEASES_URL = 'https://api.github.com/repos/anomalyco/opencode/releases?per_page=100';
 
-const token = process.env['GH_TOKEN'];
-const settingsOf = async (url: string) => {
-  const names = schemaSettings(JSON.parse(await fetchText(url)));
-  // Each has more than 15 today; far fewer means its format changed.
-  if (names.length < 10) throw new Error(`${url} no longer lists the settings as expected`);
-  return names;
-};
-
-const [pages, config, cli, releasesText, latest, fresh] = await Promise.all([
+const spec = opencodeDriftSpec(OPENCODE_PATHS);
+const [pages, config, cli, releases, latest, fresh] = await Promise.all([
   Promise.all(DOCS_PAGES.map((page) => fetchText(`https://opencode.ai/docs/${page}.md`))),
-  settingsOf('https://opencode.ai/config.json'),
-  settingsOf('https://opencode.ai/v2/cli.json'),
-  fetchText(RELEASES_URL, token ? { authorization: `Bearer ${token}` } : {}),
+  fetchSettings('https://opencode.ai/config.json'),
+  fetchSettings('https://opencode.ai/v2/cli.json'),
+  fetchReleases('anomalyco/opencode', spec),
   latestVersion('@opencode/cli'),
   freshEntries(),
 ]);
-
 const docs = pages.join('\n');
-if (docsNames(docs).length < 8) {
+if (namesInDocs(docs, spec.docsNames).length < 8) {
   throw new Error('The OpenCode docs no longer name its files as expected');
 }
-const releases = z.array(ReleaseSchema).parse(JSON.parse(releasesText));
-const { reviewedVersion } = OPENCODE_PATHS;
-// The page must reach back to the reviewed version, or releases in between would be missed.
-const reachesBack = releases.some((release) => {
-  const version = releaseVersion(release);
-  return version !== null && compareVersions(version, reviewedVersion) <= 0;
-});
-if (!reachesBack) throw new Error(`${RELEASES_URL} does not reach back to ${reviewedVersion}`);
 
-const report = opencodeDriftReport({
-  paths: OPENCODE_PATHS,
+const report = agentDriftReport(spec, {
   docs,
-  settings: { config, cli },
+  settings: { 'opencode.json': config, 'cli.json': cli },
   releases,
   latestVersion: latest,
   freshEntries: fresh,
 });
-await publishReport(opencodeReportMarkdown(report), {
+await publishReport(agentReportMarkdown(spec, report), {
   found: report.hasFindings,
   latest,
   freshChecked: fresh !== null,

@@ -1,4 +1,4 @@
-import { isPlainObject, parseJsonText } from '@agentnomad/core';
+import { settingsFormatOf } from '@agentnomad/core';
 import * as z from 'zod';
 
 /** Any JSON object, its values unchecked: the first check of a settings or state file. */
@@ -36,24 +36,17 @@ export function parseJsonWith<S extends z.ZodType>(
   return { problem: `${where === '' ? '' : `${where}: `}${issue?.message ?? 'unexpected format'}` };
 }
 
-/** A settings file as a JSON object, also with comments and trailing commas; `null`: it is none. */
-export function settingsObject(content: string | Uint8Array): Record<string, unknown> | null {
-  const value = parseJsonText(
+/**
+ * A settings file as an object: JSON, also with comments and trailing commas, or TOML when its
+ * name (`path`) says so; `null`: it is none.
+ */
+export const settingsObject = (
+  content: string | Uint8Array,
+  path = '',
+): Record<string, unknown> | null =>
+  settingsFormatOf(path).parse(
     typeof content === 'string' ? content : new TextDecoder().decode(content),
-  );
-  return isPlainObject(value) ? value : null;
-}
-
-/** Whether a settings file's text is JSON only when comments and trailing commas are allowed. */
-export function holdsComments(text: string): boolean {
-  if (settingsObject(text) === null) return false;
-  try {
-    JSON.parse(text);
-    return false;
-  } catch {
-    return true;
-  }
-}
+  ) ?? null;
 
 /** The value of a {@link JsonResult}, or `null` when it could not be read. */
 export const valueOrNull = <T>(result: JsonResult<T>): T | null =>

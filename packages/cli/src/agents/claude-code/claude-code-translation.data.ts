@@ -69,7 +69,7 @@ export const STAYS: {
   readonly groups: Readonly<Record<string, string>>;
 } = {
   ids: {
-    hooks: 'hooks and the status line are programs written for Claude Code',
+    hooks: 'its scripts belong to Claude Code',
     'settings/model': 'agents name models differently; choose one in the other agent',
     'settings/env': 'other agents take environment variables from your system',
     'instructions/CLAUDE.local.md': 'it is personal, and would go into a file the project shares',

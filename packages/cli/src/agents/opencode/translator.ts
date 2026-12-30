@@ -12,6 +12,7 @@ import type {
   ToolAccess,
   VariableText,
 } from '../portable.ts';
+import { HOME_PREFIX } from '../shared/bundle-paths.ts';
 import { jsonFile } from '../shared/file-gathering.ts';
 import { readMarkdown, writeMarkdown } from '../shared/frontmatter.ts';
 import {
@@ -26,7 +27,7 @@ import { CONFIG_PATHS, configIn, mcpServersIn } from './opencode-config.ts';
 import { OPENCODE_PATHS } from './opencode-paths.data.ts';
 import { BUILT_IN_AGENTS, STAYS, STAYS_OTHERWISE } from './opencode-translation.data.ts';
 import { actionName, readRule, rulesIn, writeRule, type OpencodeRule } from './permission-rules.ts';
-import { HOME_PREFIX, isDocument } from './restore-rules.ts';
+import { isDocument } from './restore-rules.ts';
 
 /*
  * OpenCode's half of a conversion: its things in the shared form, and the shared form as its
@@ -582,6 +583,9 @@ function write(
         };
         break;
       }
+      case 'hooks':
+        // Named by `lacks`.
+        break;
       case 'permissions': {
         if (part.rules.some((rule) => rule.effect === 'allow')) {
           lose(
@@ -633,6 +637,7 @@ function write(
 }
 
 export const OPENCODE_TRANSLATOR: SetupTranslator = {
+  lacks: { hooks: 'in OpenCode a hook is a plugin, which is a program of its own' },
   note: 'OpenCode runs commands and changes files without asking, unless a permission of yours says otherwise.',
   read(item, scope, all) {
     const { id } = item;

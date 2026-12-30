@@ -130,7 +130,19 @@ jobs:
           export E2E_CLI="$(npm root -g)/agentnomad/dist/agentnomad.js"
           pnpm --filter @agentnomad/e2e run e2e
 
-      # Linux runners have no keychain, so the step above tests the file fallback. This runs
+      # The real Codex opens a restored and a converted setup, against a stand-in model: no login and
+      # no network use beyond installing it. The version is the one the data file was reviewed for.
+      - name: Setups in the real Codex
+        if: matrix.node == '24'
+        shell: bash
+        run: |
+          version="$(sed -n "s/^  reviewedVersion: '\(.*\)',/\1/p" packages/cli/src/agents/codex/codex-paths.data.ts)"
+          npm install --prefix "$RUNNER_TEMP/codex" "@openai/codex@$version"
+          export E2E_CODEX="$RUNNER_TEMP/codex/node_modules/@openai/codex/bin/codex.js"
+          export E2E_CLI="$(npm root -g)/agentnomad/dist/agentnomad.js"
+          pnpm --filter @agentnomad/e2e exec vitest run test/real-codex.test.ts
+
+      # Linux runners have no keychain, so the first step above tests the file fallback. This runs
       # the keychain tests again against a real, unlocked GNOME Keyring (Secret Service),
       # set up the way @napi-rs/keyring's own CI does it.
       - name: Linux keychain (GNOME Keyring over Secret Service)

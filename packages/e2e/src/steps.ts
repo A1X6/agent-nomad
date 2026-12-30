@@ -13,6 +13,7 @@ import { expect } from 'vitest';
 import { FAKE_CLAUDE, MOD_HOOKS, MOD_MODULE, writeLocalMarketplace, writeMod } from './fixtures.ts';
 import { expectNoLeaks, secretsOf, type Known } from './leaks.ts';
 import type { LocalServer } from './local-server.ts';
+import { codexFirstPc, codexSecondPc, codexThirdPc } from './codex-steps.ts';
 import { opencodeFirstPc, opencodeSecondPc, opencodeThirdPc } from './opencode-steps.ts';
 import { forward, isExecutable, newPc, read, write, type Pc, type RunResult } from './pc.ts';
 
@@ -779,15 +780,18 @@ export const STEPS = {
     await firstPc(context);
     await gateFirstPc(context);
     await opencodeFirstPc(context);
+    await codexFirstPc(context);
   },
   '2': async (context: StepContext) => {
     await secondPc(context);
     await gateSecondPc(context);
     await opencodeSecondPc(context);
+    await codexSecondPc(context);
   },
-  // Its account is deleted first: the last step checks that nothing is left on the server.
+  // Their accounts are deleted first: the last step checks that nothing is left on the server.
   '3': async (context: StepContext) => {
     await opencodeThirdPc(context);
+    await codexThirdPc(context);
     await thirdPc(context);
   },
 } as const;

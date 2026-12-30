@@ -198,9 +198,9 @@ export interface ReviewedEntry extends RunnableEntry {
  */
 export interface EnvReferenceFiles {
   /** Bundle paths of files with MCP servers (an `mcpServers` object), e.g. `.mcp.json`. */
-  readonly mcp: ReadonlySet<string>;
+  readonly mcp: Pick<ReadonlySet<string>, 'has'>;
   /** Bundle paths of settings files; their `env` block sets variables for the agent. */
-  readonly settings: ReadonlySet<string>;
+  readonly settings: Pick<ReadonlySet<string>, 'has'>;
   /** Variables the agent sets itself for hooks and servers; never the user's secrets. */
   readonly ownVariables: ReadonlySet<string>;
   /** How a reference is written, its name as the first group; without it `${NAME}`. */
@@ -210,6 +210,8 @@ export interface EnvReferenceFiles {
     readonly servers: Record<string, unknown>;
     readonly rest: unknown;
   };
+  /** Values the agent reads from a file of its own (`~/.codex/.env`), beside the environment's. */
+  values?(): Promise<Readonly<Record<string, string>>>;
   /** A readable name for a file in messages, when its bundle path is not one. */
   label?(path: string): string;
 }

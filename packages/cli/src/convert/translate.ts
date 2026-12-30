@@ -48,6 +48,7 @@ function placeOf(part: PortablePart): string | null {
     case 'document':
       return `${part.kind} ${part.from} ${part.path}`.toLowerCase();
     case 'permissions':
+    case 'hooks':
       return null;
     default:
       return `${part.kind} ${part.name}`.toLowerCase();
@@ -99,8 +100,15 @@ export function translateSetup(input: {
       stays.push({ label, reason: read.reason });
       continue;
     }
-    parts.push(...read.parts.map((part) => ({ label, part })));
-    partly.push(...read.lost.map((reason) => ({ label, reason })));
+    const lacking = (part: PortablePart) => to.translator.lacks?.[part.kind];
+    const lacked = [...new Set(read.parts.flatMap((part) => lacking(part) ?? []))];
+    const taken = read.parts.filter((part) => lacking(part) === undefined);
+    if (lacked.length > 0 && taken.length === 0) {
+      stays.push({ label, reason: lacked.join('; ') });
+      continue;
+    }
+    parts.push(...taken.map((part) => ({ label, part })));
+    partly.push(...[...read.lost, ...lacked].map((reason) => ({ label, reason })));
   }
   const written = to.translator.write(oncePerName(parts, partly), scope, saved);
   partly.push(...written.lost);
@@ -142,8 +150,8 @@ export function onlyAdds(entry: ListedItem, saved: SplitSetup): boolean {
       const now = entry.item.files.find((each) => each.path === file.path);
       if (now === undefined) return false;
       if (sameContent(now, file)) return true;
-      const [more, less] = [settingsObject(now.content), settingsObject(file.content)];
-      return more !== null && less !== null && holds(more, less);
+      const [more, less] = [now, file].map((each) => settingsObject(each.content, each.path));
+      return more != null && less != null && holds(more, less);
     }) ?? false
   );
 }

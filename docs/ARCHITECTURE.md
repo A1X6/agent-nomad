@@ -835,18 +835,49 @@ built from the same shared parts and much smaller, as OpenCode keeps its setup i
   schemas (a new setting is a finding), what a fresh OpenCode creates, and the upgrade notes and
   lines about files in its GitHub releases; findings go into an issue labelled `drift-opencode`.
 
+### The Codex adapter
+
+Base folder: `CODEX_HOME`, else `~/.codex`. Codex does not look at `HOME` for it on Windows, so its own
+command is always started with `CODEX_HOME` set.
+
+- **Data file:** `codex-paths.data.ts`, with `reviewedVersion` and `reviewedSettings`, every top-level
+  setting of Codex's published schema that was read.
+- **TOML:** core's `settingsFormatOf(path)` gives how a settings file is read, written and changed in
+  place, for JSON and TOML alike (`@decimalturn/toml-patch`, which keeps comments). The merge, single
+  things and the variable scan use it, so no other code knows which format a file has. A file with a
+  value JSON cannot say (a date, a huge number) counts as one that cannot be read.
+- **Settings of one PC** (`localSettings`: trusted folders, approved hooks, notices, folders for logs)
+  are in the same file as the user's. `splitLocal` takes them out when a setup is saved and out of a
+  pulled one, and the restorer always puts this PC's own back, so a bundle can never trust a folder
+  or approve a hook.
+- **Review:** commands and web addresses are found by their key anywhere in the settings
+  (`programsIn`, `walkSettings`), so one in a new place is shown too; settings that loosen the sandbox
+  or approvals are shown as a whole (`safetySettings`).
+- **Named files:** `named-files.ts`, by the same rule for push and pull, on `shared/named-places.ts`.
+- **Variables:** Codex names a variable (`bearer_token_env_var`) and never fills in `${NAME}`, so
+  `variablesIn` finds them by key. Values may be in `~/.codex/.env`, which is read, never saved.
+- **Chats:** the files in `sessions/`, whole. The folder a chat runs in is written inside it, and Codex
+  lists chats by it, so `movedChat` gives it the folder of this PC; two copies are compared without it.
+- **Plugins:** `codex plugin marketplace add` and `codex plugin add`, after a yes, once the settings are
+  written.
+- **The real Codex** opens a restored and a converted setup in CI (`real-codex.test.ts`), never on a
+  developer's PC, where it could use the real login.
+- **Drift check:** as for OpenCode (`agent-drift.ts` is the shared part), label `drift-codex`.
+
 ### Converting between agents
 
 `agentnomad convert` (`convert/convert-command.ts`) is a push of translated files into the other
 agent's saved copy. It downloads and opens both copies in memory, splits the first into its things
 (`items`), and gives each to the first adapter's `translator.read`, which returns parts in a shared
 form (`agents/portable.ts`: instructions, documents, skills, commands, agents, servers,
-permissions) or the reason it stays. The second adapter's `translator.write` makes its own files of
+permissions, hooks) or the reason it stays. The second adapter's `translator.write` makes its own files of
 the parts. From there on it is push's code: the result is split into the other agent's things,
 compared with its saved copy, joined with what that keeps, encrypted and uploaded.
 
 - **No agent knows another:** each adapter has only its own half, with its names in a data file
-  (`claude-code-translation.data.ts`, `opencode-translation.data.ts`).
+  (`claude-code-translation.data.ts`, `opencode-translation.data.ts`, `codex-translation.data.ts`), so
+  three agents convert in all six directions with three halves. A translator says which kinds of
+  parts its agent has no place for (`lacks`).
 - **Nothing is guessed:** a part whose meaning is not certain is named, never written.
 - **Permissions are never looser:** OpenCode takes the last rule that matches and puts a subagent's
   rules after the setup's, so the setup's `ask` and `deny` rules are written again after a
@@ -1269,6 +1300,8 @@ of these:
 | `file-gathering.ts`  | Reading files and folders into bundle entries: links followed once, never into a folder for keys and logins (and for a project, never out of it), files over 10 MB left out and reported, the adapter's clutter names, agentnomad's copies and leftover temporary files skipped.                                                                                                                                                                                                                  |
 | `bundle-paths.ts`    | `foldsNames` and `foldedName`: the one rule for comparing names from a bundle with names on this PC (Windows and macOS see names that differ only in case or Unicode form as one; review 16). `underFolder`: whether a bundle path is a folder or inside it, with or without case, and `underAnyFolder` for a list of folders; `inHomeFolder` and `isSensitiveHomePath`: whether a path from the home folder is in a given folder, or in a folder for keys and logins (any case). No file access. |
 | `folder-files.ts`    | `folderFiles`: the files of a folder the settings name, only what git lists in a repository; `findGit`.                                                                                                                                                                                                                                                                                                                                                                                           |
+| `named-places.ts`    | Files and folders a setting names outside the agent's own: `nativeOf`, `placeOf` (its place in the bundle, or why not) and `namedFolderFiles`.                                                                                                                                                                                                                                                                                                                                                    |
+| `hooks.ts`           | Hooks as Claude Code and Codex both write them, in the shared form and back; what would not do the same is named.                                                                                                                                                                                                                                                                                                                                                                                 |
 | `frontmatter.ts`     | `readMarkdown` and `writeMarkdown`: the settings at the top of a Markdown file (with `yaml`).                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `translation.ts`     | Small pieces both halves of a conversion use: `segments`, `textFile`, `isPlainName`.                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `home-programs.ts`   | `homeFilesIn`: the files in the home folder among the words of a command, and what push says of one it does not save.                                                                                                                                                                                                                                                                                                                                                                             |
@@ -1298,6 +1331,27 @@ of these:
 | `setup-items.ts`               | `OPENCODE_ITEMS`: which thing and group each file, or part of a settings file, belongs to.                                                                                                               |
 | `chats.ts`                     | Past chats: `collectChats`, `chatItem`, `planChats` (a chat here is kept, or replaced after a backup when the user says so), `chatsNote`.                                                                |
 | `session-cli.ts`               | `createOpencodeSessions`: the `opencode session` commands, run by themselves.                                                                                                                            |
+
+### `agents/codex/`: the Codex adapter
+
+| File                        | Responsible for                                                                                                                  |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `codex-adapter.ts`          | Assembles the adapter: its parts, chats, plugins, unknown entries, managed settings per OS, and the variables its settings name. |
+| `codex-paths.data.ts`       | **The data file:** what to sync, skip or refuse, the settings of one PC, the reviewed version and setting names, schema-checked. |
+| `codex-contents.data.ts`    | `CODEX_CONTENTS`: what a setup always and never holds, for `--help` and the README table (a test compares them).                 |
+| `detector.ts`               | Finding `codex`, its version and its folder (`CODEX_HOME`).                                                                      |
+| `codex-config.ts`           | Reading the settings and hooks: `splitLocal`, servers, started programs, named variables.                                        |
+| `named-files.ts`            | What the settings and plugin lists point to: files, scripts in Codex's folder, own plugin folders.                               |
+| `collector.ts`              | Collecting a global or project setup, without what belongs to this PC.                                                           |
+| `restore-rules.ts`          | Where each bundle path may go back, or why it is refused.                                                                        |
+| `restorer.ts`               | Writing a setup with `shared/file-writer.ts`; `config.toml` beside what is this PC's own.                                        |
+| `command-review.ts`         | Finding what runs programs, sends requests elsewhere or lets Codex do more.                                                      |
+| `setup-items.ts`            | `CODEX_ITEMS`: which thing and group each file, or part of a settings file, belongs to.                                          |
+| `chats.ts`                  | Past chats: `collectChats`, `movedChat`, `planChats`, `chatsNote`.                                                               |
+| `plugins.ts`                | `planPlugins`: asking for and installing the plugins of a setup.                                                                 |
+| `translator.ts`             | `CODEX_TRANSLATOR`: Codex's half of a conversion.                                                                                |
+| `command-rules.ts`          | Codex's `prefix_rule` files in the shared form and back.                                                                         |
+| `codex-translation.data.ts` | **Data:** Codex's own agents and limits, and why a thing stays with it.                                                          |
 
 ### `agents/claude-code/`: the Claude Code adapter
 
@@ -1391,6 +1445,8 @@ Also in the server package: `drizzle/` (SQL migrations) and `drizzle.config.ts`.
 | `local-server.ts`   | The real API (`createApi`) on PGlite on a free local port, loaded from or dumped to a file; records every request.                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `pc.ts`             | A simulated PC (its own home, config folder and project) that runs the built CLI (or `E2E_CLI`, e.g. the installed npm package) with no terminal; small file helpers.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `steps.ts`          | The three end-to-end steps and what each checks; with them, a gate account's plugins in steps 1 and 2 (T104), each ending with the leak check.                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `codex-steps.ts`    | A Codex setup with every place its docs name and a chat, in the same three steps, on PCs whose Codex was opened before.                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `stand-in-model.ts` | A model for the real Codex in CI: it tries one forbidden command and keeps every request.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `opencode-steps.ts` | An OpenCode setup with every place its docs name, in the same three steps.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fixtures.ts`       | What the steps and the one-OS tests set up alike: the path of the built `fake-claude.ts`, a mod (`writeMod`, its module `MOD_MODULE` and its `hooks/hooks.json` `MOD_HOOKS`) and a marketplace in a folder with that mod (`writeLocalMarketplace`).                                                                                                                                                                                                                                                                                                                          |
 | `leaks.ts`          | The check that nothing readable left the PC (T38, T48), for the steps and every one-OS test: `secretsOf` gathers what the logged-in PCs know, `expectNoLeaks` searches every request (`plaintext.ts`) for it, the password, the home folders and the test's own readable strings.                                                                                                                                                                                                                                                                                            |
@@ -1406,7 +1462,7 @@ Also in the server package: `drizzle/` (SQL migrations) and `drizzle.config.ts`.
 | `.github/workflows/release.yml`         | Release: verify on every OS, approval, publish to npm with provenance, check `npx` on every OS, GitHub release.                                                                                                                                                                                                                                                                                                                      |
 | `packages/cli/scripts/build-release.ts` | Builds the `agentnomad` npm package (esbuild bundle + manifest).                                                                                                                                                                                                                                                                                                                                                                     |
 | `packages/cli/scripts/drift/`           | The weekly drift checks. Claude Code: `drift.ts` (comparison and report; `docsGlobalConfigKeys`, T109; it watches `plugins.runsCode` too, SEC-02, and keeps every changelog entry about plugins or mods, ARCH-01 of review 16), `check-claude-code.ts` (fetches the sources). OpenCode: `opencode-drift.ts`, `check-opencode.ts`. Shared: `report.ts` (inert Markdown), `run.ts` (fetching, the environment, where the report goes). |
-| `.github/workflows/drift-check.yml`     | Runs the drift check of every agent every Monday and files or updates one issue per agent (`drift`, `drift-opencode`); also on a push that changes the check or a module it imports (report only, BP-01 of review 16).                                                                                                                                                                                                               |
+| `.github/workflows/drift-check.yml`     | Runs the drift check of every agent every Monday and files or updates one issue per agent (`drift`, `drift-opencode`, `drift-codex`); also on a push that changes the check or a module it imports (report only, BP-01 of review 16).                                                                                                                                                                                                |
 | `Dockerfile`, `.dockerignore`           | The server's image: what it builds, what it leaves out, and the user it runs as.                                                                                                                                                                                                                                                                                                                                                     |
 | `knip.json`                             | The unused-code check (`pnpm knip`): workspace entry points (including the e2e fake `claude`, which runs as a child process through the launcher pc.ts writes).                                                                                                                                                                                                                                                                      |
 | `pnpm-workspace.yaml`                   | Workspace packages and dependency overrides.                                                                                                                                                                                                                                                                                                                                                                                         |
