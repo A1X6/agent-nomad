@@ -160,11 +160,14 @@ it.skipIf(!enabled)(
       ok(await one.run([...push, ...chat]));
 
       // The second PC: another folder, and a Codex that was opened there before.
+      const own = `[projects."/somewhere/else"]\ntrust_level = "untrusted"\n`;
+      await write(at(two, '.codex/config.toml'), own);
       ok(await codex(two, 'mcp', 'list'));
       ok(await two.run(['login', ...LOGIN], stdin));
       const pull = ['pull', '--agent', 'codex'];
       ok(await two.run([...pull, '--global', '--project', 'app', ...YES]));
       ok(await two.run([...pull, ...chat]));
+      expect(await read(at(two, '.codex/config.toml'))).toContain(own.trim());
       expect(ok(await codex(two, 'mcp', 'list', '--json')).stdout).toContain('"docs"');
       const loaded = await open(two, model);
       for (const part of [
