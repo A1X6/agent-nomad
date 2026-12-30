@@ -63,6 +63,18 @@ export interface PullOptions extends ScopeFlags {
   readonly parts?: ReadonlyMap<string, boolean>;
 }
 
+/** `agentnomad convert`: from one agent's saved setup to another's, on the account. */
+export interface ConvertOptions extends Omit<ScopeFlags, 'agents'> {
+  /** `--from` and `--to`: the two agents, instead of asking. */
+  readonly from?: AgentId;
+  readonly to?: AgentId;
+  readonly yes: boolean;
+  /** `--only`: convert only these things (groups or item ids) of the first agent. */
+  readonly only?: readonly string[];
+  /** `--overwrite` or `--skip-existing`: one answer for every thing that differs. */
+  readonly conflict?: 'overwrite' | 'skip';
+}
+
 export interface ListOptions {
   /** `--items`: also every thing in each setup, with the names `--only` takes. */
   readonly items: boolean;
@@ -94,6 +106,7 @@ export interface CommandHandlers {
   logout(): Promise<void>;
   push(options: PushOptions): Promise<void>;
   pull(options: PullOptions): Promise<void>;
+  convert(options: ConvertOptions): Promise<void>;
   list(options?: ListOptions): Promise<void>;
   agents(): Promise<void>;
   status(options: ScopeFlags): Promise<void>;

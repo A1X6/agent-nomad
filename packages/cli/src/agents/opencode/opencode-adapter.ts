@@ -19,6 +19,7 @@ import { OPENCODE_PATHS as DATA } from './opencode-paths.data.ts';
 import { createOpencodeRestorer } from './restorer.ts';
 import { createOpencodeSessions, type OpencodeSessions } from './session-cli.ts';
 import { OPENCODE_ITEMS } from './setup-items.ts';
+import { OPENCODE_TRANSLATOR } from './translator.ts';
 
 export interface OpencodeAdapterOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -171,6 +172,7 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
         collect: async (target, wanted) => collectChats(target, await sessions(), wanted),
       },
     },
+    translator: OPENCODE_TRANSLATOR,
     contents: OPENCODE_CONTENTS,
     async planRestore(plan) {
       const chosen: string[] = [];

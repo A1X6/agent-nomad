@@ -72,6 +72,7 @@ import {
 } from './skills-dir-plugins.ts';
 import { CLAUDE_CODE_ITEMS } from './setup-items.ts';
 import { findUnknownEntries } from './unknown-files.ts';
+import { CLAUDE_CODE_TRANSLATOR } from './translator.ts';
 
 export interface ClaudeCodeAdapterOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -289,6 +290,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
         collect: (target, wanted) => collectChats(target, chatsInput, wanted),
       },
     },
+    translator: CLAUDE_CODE_TRANSLATOR,
     contents: CLAUDE_CODE_CONTENTS,
     inspector: {
       unknownEntries: (target) =>

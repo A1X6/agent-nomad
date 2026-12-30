@@ -110,6 +110,21 @@ function jsonTextFor(whole: CollectedFile | undefined, joined: unknown): string 
   return editJsonText(text, joined) ?? plain;
 }
 
+/** `files` with the comments of `before`, where a settings file there says the same or less. */
+export const withComments = (
+  files: readonly CollectedFile[],
+  before: readonly CollectedFile[],
+): CollectedFile[] =>
+  files.map((file) => {
+    const old = before.find((each) => each.path === file.path);
+    const value = old === undefined ? null : jsonObjectIn(file);
+    return old === undefined ||
+      value === null ||
+      !holdsComments(new TextDecoder().decode(old.content))
+      ? file
+      : { ...file, content: new TextEncoder().encode(jsonTextFor(old, value)) };
+  });
+
 /** One copy and the ids of the things to take from it. */
 export interface Taking {
   readonly from: SplitSetup;
