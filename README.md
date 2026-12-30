@@ -4,7 +4,7 @@
 [![CI](https://github.com/A1X6/agent-nomad/actions/workflows/ci.yml/badge.svg)](https://github.com/A1X6/agent-nomad/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**Move your Claude Code setup to a new PC with one command.** Save your settings,
+**Move your Claude Code or OpenCode setup to a new PC with one command.** Save your settings,
 instructions, skills, subagents, commands, hooks, MCP servers and plugins from one machine
 and restore them on another, on macOS, Linux and Windows. It is encrypted on your PC first:
 the server can never read it.
@@ -25,7 +25,7 @@ agentnomad login
 agentnomad pull
 ```
 
-> **Status:** 1.0 supports Claude Code. More agents are next: see the [roadmap](#roadmap).
+> **Works with:** Claude Code and OpenCode 2. More agents are next: see the [roadmap](#roadmap).
 
 > **Feedback welcome!** Tried it? Tell me what broke or what you missed in
 > [Issues](https://github.com/A1X6/agent-nomad/issues/new/choose), or ask and share ideas in
@@ -63,6 +63,8 @@ new PC, and shows you anything that would run programs before writing it.
 - **Everything, or just one thing.** Save or restore the whole setup, or choose from a list:
   one skill, one MCP server, one plugin, one setting. Adding or removing one leaves the rest of
   the saved copy as it is.
+- **More than one agent.** Claude Code and OpenCode are saved side by side on one account; push
+  and pull ask which, or name them with `--agent claude-code,opencode`.
 - **Works across operating systems.** Home paths are rewritten for the other PC, line
   endings and permissions are fixed per OS, and hooks that only run on the other OS are
   flagged.
@@ -251,10 +253,10 @@ made by `--yes`. The other setups are still done first, and one message lists wh
 
 |                          | Synced                                                                                                                                                                                                                                                                                                                                                  | Never synced                                                                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| **Global** (`~/.claude`) | `settings.json`, `CLAUDE.md`, `keybindings.json`, `loop.md` (your `/loop` prompt), `rules/`, `skills/`, `commands/`, `agents/`, `workflows/`, `output-styles/`, `themes/`, `hooks/`, scripts your hooks and status line run                                                                                                                             | Credentials, sessions, caches, backups, `settings.local.json`, `skills/synced/` (claude.ai syncs those itself)                          |
+| **Global** (`~/.claude`) | `settings.json`, `CLAUDE.md`, `keybindings.json`, `loop.md` (your `/loop` prompt), `rules/`, `skills/`, `commands/`, `agents/`, `workflows/`, `output-styles/`, `themes/`, `hooks/`, `scheduled-tasks/` (the prompts of the desktop app), the security-guidance plugin's rules, scripts your settings run (hooks and the like)                          | Credentials, sessions, caches, backups, `settings.local.json`, `skills/synced/` (claude.ai syncs those itself)                          |
 | **`~/.claude.json`**     | Your MCP servers and documented preferences in `~/.claude.json` (the settings reference's 13 "Global config" keys), merged in; for a project, its local MCP servers (`claude mcp add`'s default) and `.mcp.json` approvals, merged into that folder's entry                                                                                             | Your login, project trust, history and allowed tools, usage and onboarding state                                                        |
 | **Plugins**              | Which plugins and marketplaces you use, and their versions (reinstalled on the other PC; Claude Code installs the latest version, and pull names each plugin whose version changed); a marketplace added from a local folder, with its files; plugin folders `CLAUDE_CODE_PLUGIN_DIRS` loads, with their files; their data on request (`--plugin-data`) | Plugin caches; a local marketplace's `.git` and the files git ignores; `--plugin-dir` and SDK plugins                                   |
-| **Project**              | `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.mcp.json`, `.worktreeinclude`, `.claude/` settings, `loop.md` and folders, scripts the project's hooks run                                                                                                                                                                                               | Your code, `.env`, `.git`, `.claude/agent-memory-local/`, `.claude/worktrees/`                                                          |
+| **Project**              | `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `REVIEW.md`, `.mcp.json`, `.worktreeinclude`, `.claude/` settings, `loop.md`, `launch.json`, the rules of Claude Approvals and the security-guidance plugin, `.claude/` folders, scripts the project's settings run                                                                                        | Your code, `.env`, `.git`, `.claude/agent-memory-local/`, `.claude/worktrees/`                                                          |
 | **Opt-in**               | Memory (subagent and auto memory; the global setup takes every project's), environment variable values (`--env-values`); past chats and the prompts you typed, each one you pick                                                                                                                                                                        |                                                                                                                                         |
 | **claude.ai**            | A copy of your own claude.ai skills and of the plugins you uploaded to claude.ai, added on a PC without that claude.ai account, unless you say no (`--no-account-skills`, `--no-account-plugins`)                                                                                                                                                       | Anthropic's skills and claude.ai's directory, your organization's (when it can be told apart), and plugins claude.ai installs by itself |
 
@@ -263,10 +265,13 @@ exist.
 
 `hooks/` (in `~/.claude` and in a project's `.claude/`) is synced whole, also scripts no
 setting runs yet: a script there runs only when a settings file names it, and pull shows each
-new or changed hook first. A script your hooks or status line run elsewhere is saved when it is
+new or changed hook first. A script your hooks, status line or another setting (`apiKeyHelper`,
+`fileSuggestion` and the like) run elsewhere is saved when it is
 in your home folder (or, for a project, inside the project). One push cannot take (outside your
 home folder, in a folder agentnomad never syncs, a folder for keys and logins or one whose
-files run by themselves) is named where push lists what it left out, with why.
+files run by themselves) is named where push lists what it left out, with why. So is a program of
+your own in your home folder that an MCP server starts: it is never saved, as it may need the rest
+of its folder.
 
 Claude Code keeps each project's auto memory in `~/.claude/projects/<name>/memory/`, the name
 made from the project's path. Pull puts it back under the same name, so Claude Code finds it
@@ -275,6 +280,36 @@ that name and are picked up once the project is at that path. When `autoMemoryDi
 your user settings names one folder for every project, the global setup saves that folder once
 and pull puts it back in the folder your user settings name. When one pull restores the global
 setup and a project that both hold the same note, the project's copy wins.
+
+### OpenCode
+
+|                                   | Synced                                                                                                                                                                                                              | Never synced                                                                        |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| **Global** (`~/.config/opencode`) | `opencode.json` and `opencode.jsonc` (settings and MCP servers), `AGENTS.md`, `cli.json`, `agents/`, `commands/`, `skills/`, `plugins/`, `tools/`, `themes/`, skills shared by several agents (`~/.agents/skills/`) | Logins, the service password (`service.json`), the session database, caches         |
+| **Project**                       | `AGENTS.md`, `opencode.json` and `opencode.jsonc`, `.opencode/` settings and folders, `.agents/skills/`                                                                                                             | Your code, `.env`, `.git`, `node_modules`                                           |
+| **Named by your settings**        | Text files `instructions` names, also by a pattern such as `docs/*.md`; prompts an agent or command loads with `{file:…}`; `skills` folders; local plugin folders                                                   | Files with keys that `{file:…}` names; `.env` files; folders your `references` name |
+| **Opt-in**                        | Values of the variables `{env:NAME}` names (`--env-values`); past chats of a project, each one you pick                                                                                                             |                                                                                     |
+
+agentnomad supports OpenCode 2 (checked on 2.7.0); the folder names version 1 used
+(`agent/`, `command/`, `mode/`, `plugin/`) are taken too. `XDG_CONFIG_HOME` is respected.
+
+- **Comments stay.** Merging into `opencode.jsonc`, or adding and removing single things in the
+  saved copy, changes only the values that differ.
+- **Plugins** listed in your settings are installed by OpenCode itself when it starts; your own
+  plugin files in `plugins/` are saved as they are, without their `node_modules`.
+- **Before it writes, pull shows** what would run or open something: MCP servers, plugins and
+  tools, formatters, language servers, commands with `` !`…` `` blocks, token commands,
+  provider packages and addresses, permissions, automatic sharing, and what OpenCode downloads by
+  itself (skills, instructions and references from the web).
+- **Chats** belong to a project, as in OpenCode. A pulled chat goes on where it stopped. OpenCode
+  never adds to a chat it already has, so one that went on elsewhere is replaced only when you
+  answer Overwrite; yours is kept as a backup file next to your settings.
+- **Folders your settings name** go to the same place under your home folder (or in the project),
+  with your settings pointing to them. In a git repository, only the files git lists are taken.
+  Push names everything it cannot take, with why: for example a folder outside your home folder.
+- **What OpenCode reads from Claude Code** (`~/.claude/skills`, and `CLAUDE.md` where there is no
+  `AGENTS.md`) is saved with your Claude Code setup; push says so.
+- **Sign in again** on the other PC: provider logins and MCP sign-ins are never saved.
 
 ### Files your `CLAUDE.md` imports
 
@@ -400,7 +435,7 @@ Details: [SECURITY.md](SECURITY.md) and the [threat model](docs/security/threat-
 | Stage    | What                                                                                                                                                                                          | Status          |
 | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
 | **v1**   | Claude Code on macOS, Linux and Windows: global and project setups, plugins, memory, secrets, scripting, cross-OS tests, security review                                                      | Released as 1.0 |
-| **v1.x** | More agents: OpenAI Codex CLI, Google Gemini CLI, OpenCode, Cursor, Claude Desktop and others                                                                                                 | Next            |
+| **v1.x** | More agents: OpenCode is here; next OpenAI Codex CLI, Google Gemini CLI, Cursor, Claude Desktop and others                                                                                    | Started         |
 | **v1.x** | Data-only agents: support a simple agent with a data file, no code                                                                                                                            | Planned         |
 | **v1.x** | claude.ai account items: your own skills and the plugins you uploaded are saved; connectors next                                                                                              | Started         |
 | **v2**   | **One setup, every agent:** turn your Claude Code setup into a Codex, Gemini CLI, OpenCode or Cursor setup (instructions, skills, MCP servers, commands), with a preview of what carries over | Planned         |

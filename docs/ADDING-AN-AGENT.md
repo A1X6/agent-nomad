@@ -8,8 +8,8 @@ setups (data is stored per agent).
 
 This guide walks through it with an imaginary agent, **Example CLI** (`example`), whose
 setup lives in `~/.example`. Read [ARCHITECTURE.md](ARCHITECTURE.md) sections 4, 6 and 7
-first; the Claude Code adapter in `packages/cli/src/agents/claude-code/` is the full
-worked example.
+first; the OpenCode adapter in `packages/cli/src/agents/opencode/` is the worked example to
+start from, and `claude-code/` shows every optional part.
 
 > Want to add an agent with no code at all? That is planned: see
 > [data-only agents](ROADMAP.md#v1x-data-only-agents) in the roadmap.
@@ -20,8 +20,10 @@ worked example.
 packages/cli/src/agents/
 ├── adapter.ts                  the interfaces you implement (do not change)
 ├── registry.ts                 the registry (do not change)
-├── shared/                     helpers for every adapter (PATH lookup, reading files)
-├── claude-code/                the reference adapter
+├── shared/                     helpers for every adapter (PATH lookup, reading and writing
+│                               files, single things, the review, chats)
+├── claude-code/                the largest adapter
+├── opencode/                   a small, complete adapter: start from this one
 └── example/                    ← your new folder
     ├── example-paths.data.ts   what to sync, skip and refuse, as data
     ├── detector.ts             is it installed? where? which version?
@@ -47,8 +49,9 @@ each OS) before writing code:
 - [ ] **Never sync:** credentials and logins, history, sessions and transcripts, caches,
       logs, machine-specific state. When unsure, leave it out.
 - [ ] **Things that run programs:** hooks, MCP servers, status lines, and the files that
-      hold them. These must be shown for review on pull.
-- [ ] **Formats:** JSON, TOML, YAML, Markdown. JSON merges by key today; other formats fall
+      hold them. These must be shown for review on pull. When the agent publishes a schema of
+      its settings, read every key of it, and keep the list in the data file.
+- [ ] **Formats:** JSON, TOML, YAML, Markdown. JSON, also with comments, merges by key today; other formats fall
       back to "keep yours, save theirs next to it" until a merge strategy is added to core.
 - [ ] **Extensions or plugins:** reinstall them with the agent's own commands; never copy
       their files.

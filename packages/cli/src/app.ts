@@ -9,6 +9,7 @@ import {
 import type { AgentRegistry, OptionalPart } from './agents/adapter.ts';
 import { createAgentsCommand } from './agents/agents-command.ts';
 import { createClaudeCodeAdapter } from './agents/claude-code/claude-code-adapter.ts';
+import { createOpencodeAdapter } from './agents/opencode/opencode-adapter.ts';
 import { createAgentRegistry } from './agents/registry.ts';
 import type { ApiClient } from './api/api-client.ts';
 import { resolveApiUrl } from './api/api-url.ts';
@@ -72,12 +73,10 @@ export function deviceNameOf(hostname: string): string {
 export function createAppRegistry(
   app: Pick<AppEnvironment, 'env' | 'homedir' | 'platform'>,
 ): AgentRegistry {
+  const { env, homedir, platform } = app;
   return createAgentRegistry([
-    createClaudeCodeAdapter({
-      env: app.env,
-      homedir: app.homedir,
-      platform: app.platform,
-    }),
+    createClaudeCodeAdapter({ env, homedir, platform }),
+    createOpencodeAdapter({ env, homedir, platform }),
   ]);
 }
 
@@ -98,9 +97,13 @@ export function createApp(app: AppEnvironment): {
   try {
     const adapters = registry().list();
     optionalParts = adapters.flatMap((adapter) => adapter.optionalParts ?? []);
-    agents = adapters.flatMap(({ displayName, contents }) =>
-      contents ? [{ displayName, contents }] : [],
-    );
+    agents = adapters.flatMap(({ displayName, contents, memoryDescription, optionalParts }) => {
+      const ownFlags = [
+        ...(memoryDescription === undefined ? [] : ['--memory']),
+        ...(optionalParts ?? []).map((part) => `--${part.id}`),
+      ];
+      return contents ? [{ displayName, contents, ownFlags }] : [];
+    });
   } catch {
     // Left empty: building the registry again in the command reports the error.
   }

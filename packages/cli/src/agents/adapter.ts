@@ -202,6 +202,13 @@ export interface EnvReferenceFiles {
   readonly settings: ReadonlySet<string>;
   /** Variables the agent sets itself for hooks and servers; never the user's secrets. */
   readonly ownVariables: ReadonlySet<string>;
+  /** How a reference is written, its name as the first group; without it `${NAME}`. */
+  readonly pattern?: RegExp;
+  /** The MCP servers in a file and everything else; without it, `mcpServers` and the rest. */
+  readonly servers?: (json: Record<string, unknown>) => {
+    readonly servers: Record<string, unknown>;
+    readonly rest: unknown;
+  };
   /** A readable name for a file in messages, when its bundle path is not one. */
   label?(path: string): string;
 }
@@ -361,7 +368,10 @@ export interface AgentAdapter {
   readonly id: AgentId;
   /** Shown to users, e.g. `Claude Code`. */
   readonly displayName: string;
-  /** What push's memory question names, e.g. `what Claude learned: subagent and auto memory`. */
+  /**
+   * What push's memory question names, e.g. `what Claude learned: subagent and auto memory`;
+   * without it the agent keeps no memory, and push does not ask.
+   */
   readonly memoryDescription?: string;
   readonly detector: Detector;
   readonly collector: Collector;

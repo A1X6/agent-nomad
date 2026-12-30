@@ -1,6 +1,7 @@
 import { sameBytes } from '@agentnomad/contracts';
 import { strFromU8, strToU8 } from 'fflate';
 
+import { editJsonText, isPlainObject, parseJsonText, withoutMark } from './json-text.ts';
 import type { FileConflict, MergeStrategy, PlannedWrite } from './merge.ts';
 
 /**
@@ -30,13 +31,6 @@ export function backupStamp(date: Date): string {
     .replace(/[-:]/g, '');
 }
 
-function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** Invisible character some Windows editors put at the start of text files. */
-const BYTE_ORDER_MARK = String.fromCharCode(0xfeff);
-
 /**
  * A number `JSON.parse` could not keep, anywhere inside `value`: a whole number past the safe
  * range (T45), or one too large for a double (`1e400` is `Infinity`, written back as `null`).
@@ -46,22 +40,27 @@ export function hasUnsafeNumber(value: unknown): boolean {
     return !Number.isFinite(value) || (Number.isInteger(value) && !Number.isSafeInteger(value));
   }
   if (Array.isArray(value)) return value.some(hasUnsafeNumber);
-  if (isJsonObject(value)) return Object.values(value).some(hasUnsafeNumber);
+  if (isPlainObject(value)) return Object.values(value).some(hasUnsafeNumber);
   return false;
 }
 
 /**
- * The file as a JSON object, or `undefined` when it is not valid JSON, not an object, or
- * holds a number a merge would change (such files are kept side by side instead).
+ * The file as a JSON object, or `undefined` when it is not valid JSON (comments and trailing
+ * commas are fine), not an object, or holds a number a merge would change (such files are kept
+ * side by side instead).
  */
 function parseJsonObject(bytes: Uint8Array): Record<string, unknown> | undefined {
-  const raw = strFromU8(bytes);
-  const text = raw.startsWith(BYTE_ORDER_MARK) ? raw.slice(1) : raw;
+  const value = parseJsonText(strFromU8(bytes));
+  return isPlainObject(value) && !hasUnsafeNumber(value) ? value : undefined;
+}
+
+/** Whether the text is JSON as it stands, a byte order mark aside: no comments to keep. */
+function isStrictJson(text: string): boolean {
   try {
-    const value: unknown = JSON.parse(text);
-    return isJsonObject(value) && !hasUnsafeNumber(value) ? value : undefined;
+    JSON.parse(withoutMark(text));
+    return true;
   } catch {
-    return undefined;
+    return false;
   }
 }
 
@@ -79,7 +78,7 @@ function deepMerge(
     const current = merged.get(key);
     merged.set(
       key,
-      isJsonObject(current) && isJsonObject(value) ? deepMerge(current, value) : value,
+      isPlainObject(current) && isPlainObject(value) ? deepMerge(current, value) : value,
     );
   }
   return Object.fromEntries(merged);
@@ -115,7 +114,7 @@ export function createMergeStrategies(options: MergeStrategyOptions = {}): Merge
 
   const jsonMerge: MergeStrategy = {
     name: 'json-merge',
-    appliesTo: (path) => /\.json$/i.test(path),
+    appliesTo: (path) => /\.jsonc?$/i.test(path),
     resolve(conflict: FileConflict): readonly PlannedWrite[] {
       if (sameBytes(conflict.existing, conflict.incoming)) return [];
       const existing = parseJsonObject(conflict.existing);
@@ -123,7 +122,13 @@ export function createMergeStrategies(options: MergeStrategyOptions = {}): Merge
       // Cannot merge safely: keep the existing file and write the incoming one next to it.
       if (!existing || !incoming) return textSideBySide.resolve(conflict);
 
-      const content = strToU8(`${JSON.stringify(deepMerge(existing, incoming), null, 2)}\n`);
+      const merged = deepMerge(existing, incoming);
+      const text = strFromU8(conflict.existing);
+      // A file with comments is changed in place, so the user's comments stay.
+      const content = strToU8(
+        (isStrictJson(text) ? undefined : editJsonText(text, merged)) ??
+          `${JSON.stringify(merged, null, 2)}\n`,
+      );
       return sameBytes(content, conflict.existing) ? [] : [{ path: conflict.path, content }];
     },
   };

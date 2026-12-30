@@ -7,6 +7,7 @@ import { isJsonObject, JsonObjectSchema, strings } from '../../system/json.ts';
 import { printableLine } from '../../ui/printable.ts';
 import type { CollectedFile, ConflictQuestion, ConflictResolver, ScopeTarget } from '../adapter.ts';
 import { pathsOf } from '../shared/detector-system.ts';
+import type { MutableReport } from '../shared/file-writer.ts';
 import { repositoryRoot } from './auto-memory.ts';
 import {
   CLAUDE_JSON_BUNDLE_PATH,
@@ -60,14 +61,6 @@ export const claudeJsonFileOf = (place: {
     place.customConfigDir ? place.baseDir : place.homedir,
     '.claude.json',
   );
-
-/** What a restore has done so far; the merge adds to it. */
-export interface MutableReport {
-  written: string[];
-  skipped: string[];
-  backups: string[];
-  warnings: string[];
-}
 
 export interface ClaudeJsonMergeOptions {
   /** Where `~/.claude.json` is on this PC. */
