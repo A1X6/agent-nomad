@@ -6,7 +6,8 @@ import {
   type MutableReport,
 } from '../shared/file-writer.ts';
 import { isRedirectVariable, reviewRunnable } from './command-review.ts';
-import { isNamed, pointedToBy, type PlaceContext } from './named-files.ts';
+import type { PlaceContext } from '../shared/named-places.ts';
+import { isNamed, pointedToBy } from './named-files.ts';
 import { destinationOf } from './restore-rules.ts';
 
 /**

@@ -1,10 +1,12 @@
 import { join } from 'node:path';
 
+import { settingsText } from '@agentnomad/core';
 import { describe, expect, it } from 'vitest';
 
 import { collected, collectedJson, useTempDir } from './fakes.ts';
 import {
   createClaudeCodeAdapter,
+  createCodexAdapter,
   createOpencodeAdapter,
   isConvertible,
   splitSetup,
@@ -30,6 +32,12 @@ const convertible = (adapter: AgentAdapter): Convertible => {
 const here = { env: {}, homedir: process.cwd(), platform: process.platform };
 const CLAUDE = convertible(createClaudeCodeAdapter(here));
 const OPENCODE = convertible(createOpencodeAdapter(here));
+const CODEX = convertible(createCodexAdapter(here));
+const CREATE = {
+  'claude-code': createClaudeCodeAdapter,
+  opencode: createOpencodeAdapter,
+  codex: createCodexAdapter,
+};
 
 /** The same numbers for the same seed, so a failure can be run again. */
 function random(seed: number) {
@@ -86,6 +94,16 @@ const OC_RULES = [
   { action: 'shell', resource: 'git *', effect: 'allow' },
   { action: 5 },
   null,
+];
+
+/** Hooks as both Claude Code and Codex write them, and some neither can use. */
+const HOOKS = [
+  { matcher: 'Bash', hooks: [{ type: 'command', command: '~/.codex/hooks/a.sh' }] },
+  { matcher: 'Read|Edit', hooks: [{ command: 'x', timeout: 5, async: true }] },
+  { hooks: [{ type: 'mcp_tool', server: 'a' }] },
+  { hooks: [{ type: 'command', command: '"$HOME/.claude/hooks/b.py" y', statusMessage: 'z' }] },
+  { matcher: '(a|b)c', hooks: [{ type: 'command', command: 'x' }] },
+  'nonsense',
 ];
 
 function claudeSetup(seed: number): CollectedFile[] {
@@ -165,6 +183,66 @@ function opencodeSetup(seed: number): CollectedFile[] {
   ];
 }
 
+const RULE_FILES = [
+  'prefix_rule(pattern=["rm"], decision="forbidden")\n',
+  '# hi\nprefix_rule(\n  pattern = ["gh", ["pr", \'issue\']],\n  decision = "prompt",\n  match = ["gh pr x"],\n)\nprefix_rule(pattern=["ls"])',
+  'def x():\n  pass',
+  'prefix_rule(pattern=[], decision="odd")',
+  '',
+];
+const CODEX_SERVERS = [
+  { command: 'npx', args: ['-y', '${A}'], env: { N: 'x' }, env_vars: ['K', { name: 'Z' }] },
+  { url: 'https://x', bearer_token_env_var: 'K', env_http_headers: { H: 'Z' }, scopes: ['a'] },
+  { url: 'https://x', enabled: false },
+  { url: 'https://y', http_headers: { A: 'b' }, oauth: { client_id: 'c', client_secret: 'd' } },
+  { args: [] },
+];
+
+function codexSetup(seed: number): CollectedFile[] {
+  const { pick, some, next } = random(seed);
+  const files = (folder: string, end: string, texts: readonly string[]) =>
+    some(['a', 'b-c', 'dir/x', 'worker']).map((name) =>
+      collected(`${folder}/${name}${end}`, pick(texts)),
+    );
+  const each = (paths: readonly string[], texts: readonly string[]) =>
+    some(paths).map((path) => collected(path, pick(texts)));
+  return [
+    ...each(['AGENTS.md', 'AGENTS.override.md', 'themes/t.tmTheme', 'hooks/a.sh'], TEXTS),
+    ...files('prompts', '.md', TEXTS).filter((file) => !file.path.includes('dir/')),
+    ...files('agents', '.toml', [
+      'name = "r"\ndescription = "d"\ndeveloper_instructions = """\nhi\n"""\nmodel = "m"\n',
+      'developer_instructions = "x"\n[features]\nshell_tool = false\n',
+      'broken = [',
+      '',
+    ]),
+    ...files('rules', '.rules', RULE_FILES),
+    ...each(
+      ['skills/a/SKILL.md', 'skills/g/SKILL.md', '.agentnomad/home/.agents/skills/t/SKILL.md'],
+      TEXTS,
+    ),
+    ...each(
+      ['skills/a/agents/openai.yaml', 'skills/g/agents/openai.yaml'],
+      ['policy:\n  allow_implicit_invocation: false\n', 'a: [', 'x: 1\n'],
+    ),
+    ...(next() < 0.5 ? [collectedJson('hooks.json', { hooks: { PreToolUse: some(HOOKS) } })] : []),
+    collected(
+      'config.toml',
+      next() < 0.85
+        ? settingsText('config.toml', {
+            model: 'm',
+            sandbox_mode: pick(['read-only', 'workspace-write']),
+            web_search: pick(['disabled', 'live']),
+            mcp_servers: Object.fromEntries(
+              some(CODEX_SERVERS).map((server, index) => [`s${String(index)}`, server]),
+            ),
+            ...(next() < 0.3 && { hooks: { Stop: some(HOOKS.slice(0, 5)) } }),
+          })
+        : 'a = [',
+    ),
+    collectedJson('.agentnomad/env.json', { variables: { K: 'v', Z: 'z' } }),
+  ];
+}
+
 const convert = (
   from: Convertible,
   to: Convertible,
@@ -182,22 +260,22 @@ const convert = (
 const asText = (files: readonly CollectedFile[]) =>
   Object.fromEntries(files.map((file) => [file.path, new TextDecoder().decode(file.content)]));
 
-describe.each([
-  {
-    name: 'Claude Code to OpenCode',
-    from: CLAUDE,
-    to: OPENCODE,
-    source: claudeSetup,
-    other: opencodeSetup,
-  },
-  {
-    name: 'OpenCode to Claude Code',
-    from: OPENCODE,
-    to: CLAUDE,
-    source: opencodeSetup,
-    other: claudeSetup,
-  },
-])('any setup, $name', ({ from, to, source, other }) => {
+const SETUPS = [
+  { agent: CLAUDE, setup: claudeSetup },
+  { agent: OPENCODE, setup: opencodeSetup },
+  { agent: CODEX, setup: codexSetup },
+];
+const DIRECTIONS = SETUPS.flatMap(({ agent: from, setup: source }) =>
+  SETUPS.filter(({ agent }) => agent !== from).map(({ agent: to, setup: other }) => ({
+    name: `${from.displayName} to ${to.displayName}`,
+    from,
+    to,
+    source,
+    other,
+  })),
+);
+
+describe.each(DIRECTIONS)('any setup, $name', ({ from, to, source, other }) => {
   const seeds = Array.from({ length: 400 }, (_none, index) => index + 1);
 
   it('converts, with every thing either written or named', () => {
@@ -229,7 +307,7 @@ describe.each([
       // Claude Code's own file for servers is only merged, and left alone while it runs.
       const plain = files.filter((file) => file.path !== '.agentnomad/claude.json');
       const homedir = join(root, `${to.id}-${String(seed)}`);
-      const adapter = (to.id === 'opencode' ? createOpencodeAdapter : createClaudeCodeAdapter)({
+      const adapter = CREATE[to.id as keyof typeof CREATE]({
         ...here,
         homedir,
       });

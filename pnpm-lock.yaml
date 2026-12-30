@@ -254,6 +254,9 @@ importers:
       '@agentnomad/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@decimalturn/toml-patch':
+        specifier: 3.3.7
+        version: 3.3.7
       fflate:
         specifier: 0.8.3
         version: 0.8.3
@@ -281,6 +284,9 @@ importers:
       drizzle-orm:
         specifier: 0.45.3
         version: 0.45.3(@electric-sql/pglite@0.5.8)(@types/pg@8.23.1)(pg@8.23.1)
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
 
   packages/server:
     dependencies:
@@ -354,6 +360,10 @@ packages:
     resolution: {integrity: sha512-yeJlba62xqmkgELUsn7356MEnzLLu/fw2x4lofFqGnXh6YysRdEs2BaLeLtg1+KU0AXvMeqQvTTp+3hBEBK+EA==}
     peerDependencies:
       commander: ~15.0.0
+
+  '@decimalturn/toml-patch@3.3.7':
+    resolution: {integrity: sha512-+3hXu97m/5xMQ+Nf2WEfsSVg7s6FN13mVKk/XAPlp4IGaOMBKl6DiYENj5xhbqV5Z3Zg2Z2zGgscwRaoxUu6gQ==}
+    engines: {node: '>=16'}
 
   '@drizzle-team/brocli@0.10.2':
     resolution: {integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==}
@@ -2171,6 +2181,8 @@ snapshots:
   '@commander-js/extra-typings@15.0.0(commander@15.0.0)':
     dependencies:
       commander: 15.0.0
+
+  '@decimalturn/toml-patch@3.3.7': {}
 
   '@drizzle-team/brocli@0.10.2': {}
 

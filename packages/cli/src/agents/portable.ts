@@ -51,6 +51,20 @@ export interface SkillFile {
   readonly executable: boolean;
 }
 
+/** A hook's command; `scripts`: the folder of the agent's own hook scripts, in quotes or not. */
+export type HookCommand = readonly (string | { readonly scripts: 'plain' | 'quoted' })[];
+
+/** One command that runs when something happens; the events and matchers more than one agent has. */
+export interface PortableHook {
+  readonly event: string;
+  /** Tools or other names, by `|`; `null`: every time. */
+  readonly matcher: string | null;
+  readonly command: HookCommand;
+  /** In seconds. */
+  readonly timeout?: number;
+  readonly message?: string;
+}
+
 export type PortablePart =
   /** The main instructions, read in every session. */
   | { readonly kind: 'instructions'; readonly text: string }
@@ -105,7 +119,13 @@ export type PortablePart =
             };
           };
     }
-  | { readonly kind: 'permissions'; readonly rules: readonly PortableRule[] };
+  | { readonly kind: 'permissions'; readonly rules: readonly PortableRule[] }
+  | {
+      readonly kind: 'hooks';
+      readonly hooks: readonly PortableHook[];
+      /** Their scripts, by path from the folder `HookCommand` names. */
+      readonly scripts: readonly SkillFile[];
+    };
 
 /** What one thing of a setup became. */
 export type Reading =
@@ -120,16 +140,25 @@ export interface NamedPart {
   readonly part: PortablePart;
 }
 
+/** @public what a translator's `write` says of a part */
+export interface WritingNote {
+  readonly label: string;
+  readonly reason: string;
+  readonly whole?: true;
+}
+
 interface Written {
   readonly files: readonly CollectedFile[];
-  /** What could not be written, or only in part, with why. */
-  readonly lost: readonly { readonly label: string; readonly reason: string }[];
+  /** What could not be written, or only in part, with why; `whole`: nothing of that part is there. */
+  readonly lost: readonly WritingNote[];
 }
 
 /** An adapter's half of a conversion. Pure: portable files in and out, no questions. */
 export interface SetupTranslator {
   /** What everyone who converts to this agent should know, e.g. what it does without asking. */
   readonly note?: string;
+  /** Kinds of parts this agent has no place for at all, with why. */
+  readonly lacks?: Readonly<Partial<Record<PortablePart['kind'], string>>>;
   /** `all`: every file of the setup the thing is from. */
   read(item: SetupItem, scope: ScopeTarget['kind'], all: readonly CollectedFile[]): Reading;
   /** `saved`: the files this agent has saved already, whose lists are added to. */

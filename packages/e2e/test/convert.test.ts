@@ -64,6 +64,18 @@ it.skipIf(process.env['E2E_STEP'] !== undefined)(
       );
       expect(back.stdout).toContain('already has all of it');
 
+      // The third agent, from either of the others.
+      ok(await first.run(['convert', '--from', 'opencode', '--to', 'codex', '--yes']));
+      ok(await second.run(['pull', '--agent', 'codex', '--global', '--yes', '--allow-commands']));
+      expect(await read(join(second.home, '.codex', 'AGENTS.md'))).toBe('rules-to-convert\n');
+      expect(await read(join(second.home, '.codex', 'rules', 'converted.rules'))).toBe(
+        'prefix_rule(pattern = ["rm"], decision = "forbidden")\n',
+      );
+      const again = ok(
+        await first.run(['convert', '--from', 'claude-code', '--to', 'codex', '--yes']),
+      );
+      expect(again.stdout).toContain('already has all of it');
+
       const wrong = await first.run(['convert', '--from', 'opencode', '--to', 'opencode', '--yes']);
       expect(wrong.code).toBe(1);
 

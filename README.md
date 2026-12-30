@@ -4,7 +4,7 @@
 [![CI](https://github.com/A1X6/agent-nomad/actions/workflows/ci.yml/badge.svg)](https://github.com/A1X6/agent-nomad/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**Move your Claude Code or OpenCode setup to a new PC with one command.** Save your settings,
+**Move your Claude Code, Codex or OpenCode setup to a new PC with one command.** Save your settings,
 instructions, skills, subagents, commands, hooks, MCP servers and plugins from one machine
 and restore them on another, on macOS, Linux and Windows. It is encrypted on your PC first:
 the server can never read it.
@@ -25,7 +25,7 @@ agentnomad login
 agentnomad pull
 ```
 
-> **Works with:** Claude Code and OpenCode 2. More agents are next: see the [roadmap](#roadmap).
+> **Works with:** Claude Code, Codex and OpenCode 2. More agents are next: see the [roadmap](#roadmap).
 
 > **Feedback welcome!** Tried it? Tell me what broke or what you missed in
 > [Issues](https://github.com/A1X6/agent-nomad/issues/new/choose), or ask and share ideas in
@@ -63,11 +63,11 @@ new PC, and shows you anything that would run programs before writing it.
 - **Everything, or just one thing.** Save or restore the whole setup, or choose from a list:
   one skill, one MCP server, one plugin, one setting. Adding or removing one leaves the rest of
   the saved copy as it is.
-- **More than one agent.** Claude Code and OpenCode are saved side by side on one account; push
-  and pull ask which, or name them with `--agent claude-code,opencode`.
-- **Switch agents without starting over.** `agentnomad convert` makes an OpenCode setup of your
-  Claude Code one, or the other way, on your account: instructions, skills, commands, subagents,
-  MCP servers and permissions. It names everything it cannot carry over.
+- **More than one agent.** Claude Code, Codex and OpenCode are saved side by side on one account;
+  push and pull ask which, or name them with `--agent claude-code,codex`.
+- **Switch agents without starting over.** `agentnomad convert` turns the setup of one agent
+  into another's, between any two of the three, on your account: instructions, skills, commands,
+  subagents, MCP servers, permissions and hooks. It names everything it cannot carry over.
 - **Works across operating systems.** Home paths are rewritten for the other PC, line
   endings and permissions are fixed per OS, and hooks that only run on the other OS are
   flagged.
@@ -224,7 +224,7 @@ Run `agentnomad <command> --help` for every option.
 | `--account-skills` / `--no-account-skills`    | push, pull                                                   | Push: save a copy of your own claude.ai skills. Pull: add them as local skills (for a PC without that claude.ai account). Yes unless you say no.                                                                                                                                                                                                                                                                                                     |
 | `--account-plugins` / `--no-account-plugins`  | push, pull                                                   | Push: save a copy of the plugins you uploaded to claude.ai. Pull: add them as local plugins (for a PC without that claude.ai account). Yes unless you say no.                                                                                                                                                                                                                                                                                        |
 | `--plugin-data` / `--no-plugin-data`          | push, pull                                                   | Push: save the data of the plugins the setup puts back (e.g. a mod's saved choices). Pull: put it back, for plugins installed here. `--yes`: left out.                                                                                                                                                                                                                                                                                               |
-| `--merge` / `--overwrite` / `--skip-existing` | pull                                                         | Every file here that differs from the saved one: merge them (JSON by key, other files kept with the saved copy next to them), replace it with the saved copy (the old one is backed up), or leave it as it is. `--yes`: merge.                                                                                                                                                                                                                       |
+| `--merge` / `--overwrite` / `--skip-existing` | pull                                                         | Every file here that differs from the saved one: merge them (JSON and TOML by key, other files kept with the saved copy next to them), replace it with the saved copy (the old one is backed up), or leave it as it is. `--yes`: merge.                                                                                                                                                                                                              |
 | `--overwrite` / `--skip-existing`             | convert                                                      | Everything the other agent has saved differently: replace it, or leave it as it is (with `--yes`: left as it is).                                                                                                                                                                                                                                                                                                                                    |
 | `--allow-commands`                            | pull                                                         | Accept new or changed hooks, MCP servers and scripts, and install plugins and programs, without asking. Only for setups you trust.                                                                                                                                                                                                                                                                                                                   |
 | `-y`, `--yes`                                 | push, pull, convert, delete, register, login, account delete | Answer every question with its default instead of asking (each row above says what that is): it includes your claude.ai skills and plugins and leaves out memory and plugin data; push saves no environment values and pull adds every plain one. It never accepts new commands or installs. Delete still asks which setups unless `--global` or `--project` names them.                                                                             |
@@ -317,36 +317,66 @@ agentnomad supports OpenCode 2 (checked on 2.7.0); the folder names version 1 us
   `AGENTS.md`) is saved with your Claude Code setup; push says so.
 - **Sign in again** on the other PC: provider logins and MCP sign-ins are never saved.
 
+### Codex
+
+|                            | Synced                                                                                                                                                                                                                                                       | Never synced                                                                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Global** (`~/.codex`)    | `config.toml` (settings and MCP servers), profiles (`*.config.toml`), `AGENTS.md` and `AGENTS.override.md`, `hooks.json` and `hooks/`, `skills/`, `agents/`, `rules/`, `prompts/`, `themes/`, `pets/`, skills shared by several agents (`~/.agents/skills/`) | Logins (`auth.json`), `.env`, typed prompts, databases, logs and caches, the skills that come with Codex                                  |
+| **Project**                | `AGENTS.md` and `AGENTS.override.md`, `.codex/` settings, hooks, skills, agents, rules and setup steps, `.agents/skills/`, `.agents/plugins/`                                                                                                                | Your code, `.env`, `.git`, `node_modules`                                                                                                 |
+| **Named by your settings** | Files a setting names, such as `model_instructions_file`; scripts in `~/.codex` that hooks or servers run; your own plugins (`~/.agents/plugins/marketplace.json` and the folders it lists); which plugins you use, to install them again                    | Which folders and hooks you trust; folders for logs and databases; remote machines (`environments.toml`); plugin sources that are folders |
+| **Opt-in**                 | What Codex learned from earlier chats (`--memory`); values of the variables your settings name (`--env-values`), also from `~/.codex/.env`; past chats, each one you pick                                                                                    |                                                                                                                                           |
+
+agentnomad was checked on Codex 0.180.0. `CODEX_HOME` is respected, and the ChatGPT desktop app and
+the IDE extension use the same files.
+
+- **What belongs to one PC stays there.** Codex writes trusted folders, approved hooks, notices it
+  has shown and the parts of its desktop app into `config.toml` too. They are never saved, and a
+  pull never changes the ones on this PC, whatever you answer. Comments stay.
+- **Trust starts anew, on purpose.** On the other PC, approve your hooks with `/hooks` in Codex, and
+  accept the project folder when Codex asks: until then it does not use `.codex/`.
+- **Plugins** are installed again with Codex's own `codex plugin add`, after a yes. What the desktop
+  app brings by itself is left to it.
+- **Before it writes, pull shows** what would run or open something: MCP servers, hooks and their
+  scripts, plugins, every other setting that is a command or a web address, the sandbox, approvals
+  and permissions, and which commands your rules let run outside the sandbox.
+- **Chats** go on in the folder of your project on the other PC, with their names. One that went on
+  in its own way on both PCs is replaced only when you answer Overwrite; yours is kept as a backup.
+- **Sign in again** on the other PC: your ChatGPT login and MCP sign-ins are never saved.
+
 ### From one agent to another
 
 ```sh
-agentnomad convert --from claude-code --to opencode   # or the other way
-agentnomad pull --agent opencode                      # on the PC where you want it
+agentnomad convert --from claude-code --to codex   # any two of claude-code, codex and opencode
+agentnomad pull --agent codex                      # on the PC where you want it
 ```
 
 `convert` works on the saved copies on your account: it opens and translates them on your PC, in
 memory, and saves the result encrypted. No file of a setup on your PC changes until you pull, and
-both agents' setups stay saved, each on its own.
+every agent's setup stays saved, each on its own.
 
-| Claude Code                                 | OpenCode                                                                          |
-| ------------------------------------------- | --------------------------------------------------------------------------------- |
-| `CLAUDE.md`, and in a project `AGENTS.md`   | `AGENTS.md`                                                                       |
-| `rules/` and files your `CLAUDE.md` imports | Files named by `instructions`; a rule for some files only counts everywhere there |
-| `skills/`, and your claude.ai skills        | `skills/`                                                                         |
-| `commands/`: `$0`, `$ARGUMENTS`             | `commands/`: `$1`, `$ARGUMENTS`                                                   |
-| `agents/` with `tools`, `maxTurns`, `color` | `agents/` with `permissions`, `steps`, `color`                                    |
-| MCP servers with `${NAME}`                  | MCP servers with `{env:NAME}`; saved values for the variables they use come along |
-| `permissions`: `ask` and `deny`             | `permissions`; `allow` is not needed there                                        |
+| Claude Code                                 | OpenCode                                       | Codex                                                                           |
+| ------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------------------------------- |
+| `CLAUDE.md`, and in a project `AGENTS.md`   | `AGENTS.md`                                    | `AGENTS.md` (or `AGENTS.override.md`, when Codex reads that)                    |
+| `rules/` and files your `CLAUDE.md` imports | Files named by `instructions`                  | Written into `AGENTS.md`: Codex reads no other files                            |
+| `skills/`, and your claude.ai skills        | `skills/`                                      | `skills/`                                                                       |
+| `commands/`: `$0`, `$ARGUMENTS`             | `commands/`: `$1`, `$ARGUMENTS`                | A skill only you start (`$name`); one with single arguments (`$0`) is named     |
+| `agents/` with `tools`, `maxTurns`, `color` | `agents/` with `permissions`, `steps`, `color` | `agents/*.toml`; one limited to some tools is named, as Codex has no such limit |
+| MCP servers with `${NAME}`                  | MCP servers with `{env:NAME}`                  | MCP servers with `env_vars`, `bearer_token_env_var` and `env_http_headers`      |
+| `permissions`: `ask` and `deny`             | `permissions`; `allow` is not needed there     | `rules/` for commands, and the tools of a server; `allow` is left out           |
+| Command hooks and their scripts             | Named: hooks are plugins there                 | `hooks.json` and `hooks/`                                                       |
 
-- **Nothing is dropped in silence.** What cannot be converted is listed with why: hooks and the
-  status line, plugins and mods, themes, models, memory, chats, and settings only one agent has.
+- **Nothing is dropped in silence.** What cannot be converted is listed with why: the status line,
+  plugins and mods, themes, models, memory, chats, and settings only one agent has.
 - **What the other agent has stays.** Things only it has saved are kept, lists are added to, and
   what differs is asked about (or `--overwrite`, `--skip-existing`).
 - **Never looser.** A permission that cannot be said in the other agent's words is named, so you
-  can set it yourself. A converted subagent gets the tools it had, and your `ask` and `deny`
-  rules still count for it.
-- **Good to know:** Claude Code asks before it runs commands or changes files; OpenCode does so only
-  where a permission says it. `convert` reminds you.
+  can set it yourself. A converted subagent never gets more tools than it had, a read-only Codex
+  setup becomes one that may not change files, and your `ask` and `deny` rules still count.
+- **Hooks that check changed files** need a look: Claude Code gives a hook the path of the file,
+  Codex the patch as text. `convert` says so.
+- **Good to know:** Claude Code asks before it runs commands or changes files. OpenCode does so only
+  where a permission says it, and Codex runs commands in its sandbox and asks before it leaves it.
+  `convert` reminds you.
 - Changed something later? Run `convert` again: it finds what is new.
 
 ### Files your `CLAUDE.md` imports
@@ -470,14 +500,14 @@ Details: [SECURITY.md](SECURITY.md) and the [threat model](docs/security/threat-
 
 ## Roadmap
 
-| Stage    | What                                                                                                                                       | Status          |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------- |
-| **v1**   | Claude Code on macOS, Linux and Windows: global and project setups, plugins, memory, secrets, scripting, cross-OS tests, security review   | Released as 1.0 |
-| **v1.x** | More agents: OpenCode is here; next OpenAI Codex CLI, Google Gemini CLI, Cursor, Claude Desktop and others                                 | Started         |
-| **v1.x** | Data-only agents: support a simple agent with a data file, no code                                                                         | Planned         |
-| **v1.x** | claude.ai account items: your own skills and the plugins you uploaded are saved; connectors next                                           | Started         |
-| **v2**   | **One setup, every agent:** `agentnomad convert` turns a Claude Code setup into an OpenCode one and back; every agent added later joins in | Started         |
-| Later    | Password change, version history, team sharing, dashboard, background sync                                                                 | Ideas           |
+| Stage    | What                                                                                                                                                | Status          |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| **v1**   | Claude Code on macOS, Linux and Windows: global and project setups, plugins, memory, secrets, scripting, cross-OS tests, security review            | Released as 1.0 |
+| **v1.x** | More agents: OpenCode and Codex are here; next Google Gemini CLI, Cursor, Claude Desktop and others                                                 | Started         |
+| **v1.x** | Data-only agents: support a simple agent with a data file, no code                                                                                  | Planned         |
+| **v1.x** | claude.ai account items: your own skills and the plugins you uploaded are saved; connectors next                                                    | Started         |
+| **v2**   | **One setup, every agent:** `agentnomad convert` turns the setup of Claude Code, Codex or OpenCode into another's; every agent added later joins in | Started         |
+| Later    | Password change, version history, team sharing, dashboard, background sync                                                                          | Ideas           |
 
 The full plan is in [docs/ROADMAP.md](docs/ROADMAP.md).
 

@@ -244,7 +244,11 @@ to the version in the issue, and run `pnpm check`. Run the check locally with
 The same workflow checks OpenCode (label `drift-opencode`, data file
 `packages/cli/src/agents/opencode/opencode-paths.data.ts`, script `check-opencode.ts`). It also
 reports every new setting: read what it does, add it to `command-review.ts` when it runs
-something, sends data elsewhere or loosens permissions, and then to `reviewedSettings`.
+something, sends data elsewhere or loosens permissions, and then to `reviewedSettings`. Codex is
+checked in the same way (label `drift-codex`, data file
+`packages/cli/src/agents/codex/codex-paths.data.ts`, script `check-codex.ts`): a new setting that
+belongs to one PC goes into `localSettings`, one that loosens something into `safetySettings`. CI opens
+setups in the Codex version of the data file, so a new `reviewedVersion` is tested by itself.
 
 ## Releases
 

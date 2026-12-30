@@ -24,6 +24,7 @@ packages/cli/src/agents/
 │                               files, single things, the review, chats)
 ├── claude-code/                the largest adapter
 ├── opencode/                   a small, complete adapter: start from this one
+├── codex/                      settings in TOML, with parts that belong to one PC
 └── example/                    ← your new folder
     ├── example-paths.data.ts   what to sync, skip and refuse, as data
     ├── detector.ts             is it installed? where? which version?
@@ -52,8 +53,13 @@ each OS) before writing code:
 - [ ] **Things that run programs:** hooks, MCP servers, status lines, and the files that
       hold them. These must be shown for review on pull. When the agent publishes a schema of
       its settings, read every key of it, and keep the list in the data file.
-- [ ] **Formats:** JSON, TOML, YAML, Markdown. JSON, also with comments, merges by key today; other formats fall
-      back to "keep yours, save theirs next to it" until a merge strategy is added to core.
+- [ ] **Formats:** JSON, TOML, YAML, Markdown. JSON (also with comments) and TOML merge by key today;
+      other formats fall back to "keep yours, save theirs next to it" until one is added to core's
+      `settings-format.ts`.
+- [ ] **Settings of one PC** in the same file as the user's (Codex: trusted folders): keep them out of
+      the saved copy, and never change them on restore (see `codex/codex-config.ts`).
+- [ ] **Real runs:** what moves the agent's folder for sure? A fake home folder is not enough for every
+      agent: Codex on Windows needs `CODEX_HOME`, or it uses the real login.
 - [ ] **Extensions or plugins:** reinstall them with the agent's own commands; never copy
       their files.
 - [ ] **Organization-managed settings:** files an employer enforces; never sync them, only

@@ -1,10 +1,7 @@
-import type { PlatformPath } from 'node:path';
-import { fileURLToPath } from 'node:url';
-
 import type { CollectedFile, ScopeTarget } from '../adapter.ts';
-import { foldedName, homePathProblem, underFolder } from '../shared/bundle-paths.ts';
+import { underFolder } from '../shared/bundle-paths.ts';
 import { pathsOf } from '../shared/detector-system.ts';
-import { bundlePathInside } from '../shared/file-gathering.ts';
+import { nativeOf, placeOf, type PlaceContext, type PlaceRules } from '../shared/named-places.ts';
 import {
   configIn,
   fileReferences,
@@ -14,7 +11,7 @@ import {
   skillPaths,
 } from './opencode-config.ts';
 import { OPENCODE_PATHS as DATA } from './opencode-paths.data.ts';
-import { HOME_PREFIX, isDocument, isRefused, isSetupPath } from './restore-rules.ts';
+import { isDocument, isRefused, isSetupPath } from './restore-rules.ts';
 
 /*
  * What OpenCode's settings point to outside its own folders, by its docs: documents and patterns
@@ -22,12 +19,6 @@ import { HOME_PREFIX, isDocument, isRefused, isSetupPath } from './restore-rules
  * Push takes them along, and pull lets a file outside OpenCode's folders in only when the setup's
  * own settings name it, by this same rule. What cannot come along is named, with why.
  */
-
-export interface PlaceContext {
-  readonly baseDir: string;
-  readonly homedir: string;
-  readonly platform: NodeJS.Platform;
-}
 
 /** Text files the settings name: where to look, and which bundle paths that gives. */
 interface NamedDocuments {
@@ -39,7 +30,7 @@ interface NamedDocuments {
 }
 
 /** A folder the settings name, with everything of it that belongs to a setup. */
-export interface NamedFolder {
+interface NamedFolder {
   readonly kind: 'skills' | 'plugin';
   readonly nativePath: string;
   readonly bundlePath: string;
@@ -54,51 +45,12 @@ export interface PointedTo {
   readonly leftOut: readonly { readonly what: string; readonly reason: string }[];
 }
 
-/** An entry as a path here: `~/` is the home folder, a relative one starts at `from`. */
-function nativeOf(path: PlatformPath, entry: string, from: string, homedir: string): string {
-  if (/^~[\\/]/.test(entry)) return path.join(homedir, entry.slice(2));
-  if (/^file:/i.test(entry)) {
-    try {
-      return path.normalize(fileURLToPath(entry, { windows: path.sep === '\\' }));
-    } catch {
-      return entry;
-    }
-  }
-  return path.isAbsolute(entry) ? path.normalize(entry) : path.join(from, entry);
-}
-
-/** Where a path goes in the bundle, or why it is left out. */
-function placeOf(
-  target: ScopeTarget,
-  native: string,
-  context: PlaceContext,
-): { readonly bundlePath: string } | { readonly reason: string } {
-  const path = pathsOf(context.platform);
-  const folder = target.kind === 'global' ? context.baseDir : target.projectDir;
-  const inside = bundlePathInside(path, folder, native);
-  if (inside !== null) {
-    return isRefused(target.kind, inside)
-      ? { reason: 'it is in a folder agentnomad never syncs' }
-      : { bundlePath: inside };
-  }
-  if (target.kind === 'project') return { reason: 'it is outside the project' };
-  const inHome = bundlePathInside(path, context.homedir, native);
-  if (inHome === null) return { reason: 'it is outside the home folder' };
-  // Without case on every OS: Windows and macOS see `.Config` as `.config`.
-  const own = foldedName(bundlePathInside(path, context.homedir, context.baseDir) ?? '');
-  const folded = foldedName(inHome);
-  if (own !== '' && (underFolder(own, folded) || underFolder(folded, own))) {
-    return { reason: "it is, or holds, OpenCode's own folder" };
-  }
-  const other = DATA.global.otherSetups.find(
-    ({ folder }) => underFolder(folded, folder) || underFolder(folder, folded),
-  );
-  if (other !== undefined) return { reason: other.reason };
-  const problem = homePathProblem(inHome);
-  return problem === null
-    ? { bundlePath: HOME_PREFIX + inHome }
-    : { reason: `it is in ${problem}` };
-}
+/** What {@link placeOf} needs to know of OpenCode. */
+const PLACE_RULES: PlaceRules = {
+  agentName: 'OpenCode',
+  isRefused,
+  otherSetups: DATA.global.otherSetups,
+};
 
 const NO_DOCUMENT = 'agentnomad takes only Markdown and plain text along from there';
 
@@ -144,9 +96,8 @@ export function pointedToBy(
 
   const addDocument = (what: string, entry: string, from: string) => {
     const pattern = splitPattern(entry);
-    const place = placeOf(target, nativeOf(path, pattern?.start ?? entry, from, context.homedir), {
-      ...context,
-    });
+    const nativePath = nativeOf(path, pattern?.start ?? entry, from, context.homedir);
+    const place = placeOf(target, nativePath, context, PLACE_RULES);
     if (pattern !== null && ['', '.', '~'].includes(pattern.start)) {
       leftOut.set(what, 'it is a pattern without a folder; name a folder, e.g. docs/*.md');
       return;
@@ -155,7 +106,6 @@ export function pointedToBy(
       leftOut.set(what, place.reason);
       return;
     }
-    const nativePath = nativeOf(path, pattern?.start ?? entry, from, context.homedir);
     const { bundlePath } = place;
     if (pattern === null) {
       if (isDocument(entry)) documents.set(bundlePath, { nativePath, bundlePath, pattern: null });
@@ -179,7 +129,7 @@ export function pointedToBy(
 
   const addFolder = (kind: NamedFolder['kind'], what: string, entry: string, from: string) => {
     const nativePath = nativeOf(path, entry, from, context.homedir);
-    const place = placeOf(target, nativePath, context);
+    const place = placeOf(target, nativePath, context, PLACE_RULES);
     if ('reason' in place) leftOut.set(what, place.reason);
     // One inside OpenCode's own folders is part of the setup already.
     else if (!isSetupPath(target.kind, `${place.bundlePath}/x`)) {

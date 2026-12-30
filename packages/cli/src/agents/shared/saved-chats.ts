@@ -7,6 +7,7 @@ import * as z from 'zod';
 
 import { parseJsonWith, valueOrNull } from '../../system/json.ts';
 import { formatSize } from '../../ui/format-size.ts';
+import { printableLine } from '../../ui/printable.ts';
 import { RESERVED_DIR, type CollectedFile, type SetupItem } from '../adapter.ts';
 import { jsonFile } from './file-gathering.ts';
 
@@ -37,6 +38,8 @@ const SavedSchema = z.looseObject({
   updatedAt: z.iso.datetime(),
   /** What two copies are compared by, when their own files differ and still say the same. */
   says: z.string().optional(),
+  /** Facts of the agent's own, e.g. the chat's file name there. */
+  own: z.record(z.string(), z.string()).optional(),
   /** Of the file itself, before compression. */
   bytes: z.int().min(1).max(MAX_CHAT_BYTES),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
@@ -81,7 +84,9 @@ export async function eachOf<T, R>(all: readonly T[], work: (one: T) => Promise<
 export async function packed(
   bundlePath: string,
   content: Uint8Array,
-  facts: Pick<Saved, 'title' | 'updatedAt' | 'says'> & { readonly project?: string | undefined },
+  facts: Pick<Saved, 'title' | 'updatedAt' | 'says' | 'own'> & {
+    readonly project?: string | undefined;
+  },
 ): Promise<CollectedFile | { readonly tooLarge: number }> {
   const data = await zip(content);
   if (data.byteLength >= MAX_BUNDLE_BYTES) return { tooLarge: data.byteLength };
@@ -90,6 +95,7 @@ export async function packed(
     ...(facts.project !== undefined && { project: facts.project }),
     updatedAt: facts.updatedAt,
     ...(facts.says !== undefined && { says: facts.says }),
+    ...(facts.own !== undefined && { own: facts.own }),
     bytes: content.byteLength,
     sha256: sha256(content),
     data: data.toString('base64url'),
@@ -135,3 +141,40 @@ export function chatThing(file: CollectedFile): {
 /** `Fix the build (2026-12-28, 12 KB)`; a copy that cannot be read by its id. */
 export const chatLabel = (id: string, saved: Saved | null, size: string): string =>
   saved === null ? id : `${saved.title} (${saved.updatedAt.slice(0, 10)}, ${size})`;
+
+/** The newest chats first. */
+export function byDate(a: SetupItem, b: SetupItem): number {
+  const date = ({ files: [file] }: SetupItem) =>
+    (file === undefined ? null : savedIn(file))?.updatedAt ?? '';
+  return date(a) === date(b) ? 0 : date(a) > date(b) ? -1 : 1;
+}
+
+/** What to do with a saved chat here. */
+export type ChatStep =
+  /** `extends`: this PC's copy is the start of the saved one, so nothing here is lost. */
+  | 'write'
+  | 'extends'
+  /** The same, or this PC's copy goes on after the saved one. */
+  | 'keep'
+  /** Each goes on in its own way. */
+  | 'differs';
+
+const startsWith = (longer: Uint8Array, start: Uint8Array) =>
+  Buffer.from(longer.buffer, longer.byteOffset, start.byteLength).equals(start);
+
+/** For a chat whose file only grows; `here`: this PC's copy, `null` when it has none. */
+export function chatStep(here: Uint8Array | null, saved: Uint8Array): ChatStep {
+  if (here === null) return 'write';
+  if (here.byteLength >= saved.byteLength) return startsWith(here, saved) ? 'keep' : 'differs';
+  return startsWith(saved, here) ? 'extends' : 'differs';
+}
+
+/** A chat's file without a last line that is still being written. */
+export const wholeLines = (content: Buffer) => content.subarray(0, content.lastIndexOf(0x0a) + 1);
+
+/** Only the user reads their chats, as the agents write them. */
+export const PRIVATE_FILE = { mode: 0o600, dirMode: 0o700 } as const;
+
+/** What pull asks about a chat that has no copy with all of it. */
+export const chatConflictMessage = (title: string): string =>
+  `The chat "${printableLine(title)}" went on in its own way on both PCs. Overwrite puts the saved one here and keeps yours as a backup; Merge and Skip leave yours as it is.`;

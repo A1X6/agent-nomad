@@ -6,12 +6,9 @@ import { BundlePathSchema } from '@agentnomad/contracts';
 
 import { ENV_BUNDLE_PATH } from '../../env/env-section.ts';
 import { RESERVED_DIR, type ScopeTarget } from '../adapter.ts';
-import { extensionOf, homePathProblem, underFolder } from '../shared/bundle-paths.ts';
+import { extensionOf, HOME_PREFIX, homePathProblem, underFolder } from '../shared/bundle-paths.ts';
 import { chatIdOf } from './chats.ts';
 import { OPENCODE_PATHS as DATA } from './opencode-paths.data.ts';
-
-/** What OpenCode reads elsewhere in the home folder, by path from home. */
-export const HOME_PREFIX = `${RESERVED_DIR}/home/`;
 
 export const SKIPPED_NAMES: ReadonlySet<string> = new Set(DATA.skippedNames);
 

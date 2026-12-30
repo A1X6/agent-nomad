@@ -1,7 +1,12 @@
+import { RESERVED_DIR } from '../adapter.ts';
+
 /*
  * Rules for bundle paths and paths from the home folder (relative, `/`-separated), for any
  * adapter (DUP-01): pure text, so the pure modules may use them too.
  */
+
+/** What an agent reads elsewhere in the home folder, by path from home. */
+export const HOME_PREFIX = `${RESERVED_DIR}/home/`;
 
 /**
  * Whether a platform's file system sees names that differ only in case or Unicode form as one

@@ -1,4 +1,4 @@
-import type { EnvReferenceFiles } from '../agents/adapter.ts';
+import type { AgentAdapter, EnvReferenceFiles } from '../agents/adapter.ts';
 import { isJsonObject, settingsObject } from '../system/json.ts';
 
 /** A file of a collected setup (only path and bytes are needed here). */
@@ -70,7 +70,7 @@ export function scanEnvReferences(
 
   for (const file of files) {
     if (!mcp.has(file.path) && !settings.has(file.path)) continue;
-    const json = settingsObject(file.content);
+    const json = settingsObject(file.content, file.path);
     if (json === null) continue;
     const label = references.label?.(file.path) ?? file.path;
 
@@ -102,4 +102,14 @@ export function mergeEnvScans(scans: readonly EnvScan[]): EnvScan {
     for (const name of scan.setBySettings) setBySettings.add(name);
   }
   return { variables: sortedUsage(usage), setBySettings };
+}
+
+/** This PC's variables as the agent sees them: with those of its own file, where unset here. */
+export async function agentEnv(
+  { envReferences }: Pick<AgentAdapter, 'envReferences'>,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<Readonly<Record<string, string | undefined>>> {
+  const own = (await envReferences?.values?.()) ?? {};
+  const unset = Object.entries(own).filter(([name]) => (env[name] ?? '') === '');
+  return { ...env, ...Object.fromEntries(unset) };
 }

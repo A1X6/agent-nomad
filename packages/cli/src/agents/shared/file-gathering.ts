@@ -2,7 +2,7 @@ import type { Stats } from 'node:fs';
 import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import type { PlatformPath } from 'node:path';
 
-import { BACKUP_MARKER, INCOMING_MARKER } from '@agentnomad/core';
+import { BACKUP_MARKER, INCOMING_MARKER, settingsText } from '@agentnomad/core';
 import { BundlePathSchema } from '@agentnomad/contracts';
 
 import { TEMP_MARKER } from '../../system/files.ts';
@@ -171,5 +171,15 @@ export function uniqueByPath(files: readonly CollectedFile[]): CollectedFile[] {
 export const jsonFile = (bundlePath: string, value: unknown): CollectedFile => ({
   path: bundlePath,
   content: new TextEncoder().encode(`${JSON.stringify(value, null, 2)}\n`),
+  executable: false,
+});
+
+/** A settings file (JSON or TOML, by its name) that says `value`. */
+export const settingsFile = (
+  bundlePath: string,
+  value: Record<string, unknown>,
+): CollectedFile => ({
+  path: bundlePath,
+  content: new TextEncoder().encode(settingsText(bundlePath, value)),
   executable: false,
 });
