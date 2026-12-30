@@ -27,6 +27,7 @@ import {
   realPowerShell,
   shellProfileFor,
 } from './env/shell-profile.ts';
+import { createConvertCommand } from './convert/convert-command.ts';
 import { createPullCommand } from './pull/pull-command.ts';
 import { createPushCommand } from './push/push-command.ts';
 import { createSecretStore } from './secrets/create-secret-store.ts';
@@ -203,6 +204,17 @@ function createAppHandlers(
       cwd: app.cwd,
       homedir: app.homedir,
       platform: app.platform,
+    }),
+    ...createConvertCommand({
+      prompter: app.prompter,
+      reporter: app.reporter,
+      registry,
+      secrets,
+      api,
+      crypto,
+      codec: createGzipBundleCodec(),
+      localState,
+      cwd: app.cwd,
     }),
     ...createAgentsCommand({ registry, reporter: app.reporter }),
     ...createEnvCommand({

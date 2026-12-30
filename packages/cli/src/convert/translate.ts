@@ -1,0 +1,188 @@
+import type {
+  AgentAdapter,
+  CollectedFile,
+  ScopeTarget,
+  SetupItem,
+  SetupItems,
+} from '../agents/adapter.ts';
+import type { NamedPart, PortablePart, SetupTranslator } from '../agents/portable.ts';
+import { ENV_BUNDLE_PATH, envSectionFile, parseEnvSection } from '../env/env-section.ts';
+import { scanEnvReferences } from '../env/env-references.ts';
+import { sameContent, splitSetup, type ListedItem, type SplitSetup } from '../items/setup-items.ts';
+import { isJsonObject, canonicalJson, settingsObject } from '../system/json.ts';
+
+/*
+ * One saved setup as another agent's, thing by thing, through the shared form each adapter
+ * reads and writes. Pure: no questions, no files, no network.
+ */
+
+/** An agent that can be converted from and to. */
+export type Convertible = AgentAdapter & {
+  readonly items: SetupItems;
+  readonly translator: SetupTranslator;
+};
+
+export const isConvertible = (adapter: AgentAdapter): adapter is Convertible =>
+  adapter.items !== undefined && adapter.translator !== undefined;
+
+/** Something that did not come along, whole or in part. */
+export interface ConversionNote {
+  readonly label: string;
+  readonly reason: string;
+}
+
+export interface Translation {
+  /** The setup as the other agent's files, in portable form. */
+  readonly files: readonly CollectedFile[];
+  /** Things that came along, but not all of them. */
+  readonly partly: readonly ConversionNote[];
+  /** Things that stay with the first agent. */
+  readonly stays: readonly ConversionNote[];
+}
+
+/** What two parts must not both be: the other agent has one place for it. */
+function placeOf(part: PortablePart): string | null {
+  switch (part.kind) {
+    case 'instructions':
+      return part.kind;
+    case 'document':
+      return `${part.kind} ${part.from} ${part.path}`.toLowerCase();
+    case 'permissions':
+      return null;
+    default:
+      return `${part.kind} ${part.name}`.toLowerCase();
+  }
+}
+
+/** The first part of each name; a second one (an agent in two folders) is said in `partly`. */
+function oncePerName(parts: readonly NamedPart[], partly: ConversionNote[]): NamedPart[] {
+  const taken = new Set<string>();
+  return parts.filter(({ label, part }) => {
+    const place = placeOf(part);
+    if (place === null || !taken.has(place)) {
+      if (place !== null) taken.add(place);
+      return true;
+    }
+    if (part.kind !== 'document') {
+      partly.push({
+        label,
+        reason: 'there is another one with this name; only the first came along',
+      });
+    }
+    return false;
+  });
+}
+
+/**
+ * `wanted`: which things to convert. Environment values follow the variables the written files
+ * use; the others stay.
+ */
+export function translateSetup(input: {
+  readonly from: Convertible;
+  readonly to: Convertible;
+  readonly scope: ScopeTarget['kind'];
+  readonly source: SplitSetup;
+  readonly wanted: (id: string) => boolean;
+  /** What the other agent has saved already. */
+  readonly saved: readonly CollectedFile[];
+}): Translation {
+  const { from, to, scope, source, wanted, saved } = input;
+  const parts: NamedPart[] = [];
+  const partly: ConversionNote[] = [];
+  const stays: ConversionNote[] = [];
+  const env = source.files.find((file) => file.path === ENV_BUNDLE_PATH);
+  for (const item of source.items) {
+    if (!wanted(item.id) || item.files.some((file) => file.path === ENV_BUNDLE_PATH)) continue;
+    const { label } = item;
+    const read = from.translator.read(item, scope, source.files);
+    if ('reason' in read) {
+      stays.push({ label, reason: read.reason });
+      continue;
+    }
+    parts.push(...read.parts.map((part) => ({ label, part })));
+    partly.push(...read.lost.map((reason) => ({ label, reason })));
+  }
+  const written = to.translator.write(oncePerName(parts, partly), scope, saved);
+  partly.push(...written.lost);
+
+  const files = [...written.files];
+  const values = env === undefined ? null : parseEnvSection(env.content);
+  if (values !== null) {
+    const used = new Set(
+      scanEnvReferences(files, to.envReferences).variables.map(({ name }) => name),
+    );
+    const variables = Object.fromEntries(
+      Object.entries(values.variables).filter(([name]) => used.has(name)),
+    );
+    if (Object.keys(variables).length > 0) files.push(envSectionFile({ variables }));
+  }
+  return { files, partly, stays };
+}
+
+/** Whether `more` holds all that `less` says: every key, and every entry of a list. */
+function holds(more: unknown, less: unknown): boolean {
+  if (Array.isArray(more) && Array.isArray(less)) {
+    const known = new Set(more.map((each) => canonicalJson(each)));
+    return less.every((each) => known.has(canonicalJson(each)));
+  }
+  if (isJsonObject(more) && isJsonObject(less)) {
+    return Object.entries(less).every(([key, value]) => key in more && holds(more[key], value));
+  }
+  return canonicalJson(more) === canonicalJson(less);
+}
+
+/**
+ * Whether the converted thing only adds to the saved one (an instruction file, a permission), so
+ * taking it loses nothing and needs no question.
+ */
+export function onlyAdds(entry: ListedItem, saved: SplitSetup): boolean {
+  const before = saved.items.find((item) => item.id === entry.item.id);
+  return (
+    before?.files.every((file) => {
+      const now = entry.item.files.find((each) => each.path === file.path);
+      if (now === undefined) return false;
+      if (sameContent(now, file)) return true;
+      const [more, less] = [settingsObject(now.content), settingsObject(file.content)];
+      return more !== null && less !== null && holds(more, less);
+    }) ?? false
+  );
+}
+
+/** A thing in the shared form, as text; `null` when it has none. */
+function meaningOf(
+  { translator }: Convertible,
+  item: SetupItem,
+  scope: ScopeTarget['kind'],
+  all: readonly CollectedFile[],
+): string | null {
+  const read = translator.read(item, scope, all);
+  return 'reason' in read
+    ? null
+    : JSON.stringify(read.parts, (_key, value: unknown) =>
+        value instanceof Uint8Array ? Buffer.from(value).toString('base64') : value,
+      );
+}
+
+/**
+ * Whether the converted thing and the saved one say the same in other words (spaces, quotes,
+ * settings only the saved one has): then the saved one stays, without a question.
+ */
+export function sameMeaning(
+  to: Convertible,
+  entry: ListedItem,
+  scope: ScopeTarget['kind'],
+  here: SplitSetup,
+  saved: SplitSetup,
+): boolean {
+  const before = saved.items.find((item) => item.id === entry.item.id);
+  const meaning = meaningOf(to, entry.item, scope, here.files);
+  return (
+    before !== undefined &&
+    meaning !== null &&
+    meaning === meaningOf(to, before, scope, saved.files)
+  );
+}
+
+/** The converted setup split into the other agent's things. */
+export const splitTranslation = (to: Convertible, { files }: Translation): SplitSetup =>
+  splitSetup(to.items, files);

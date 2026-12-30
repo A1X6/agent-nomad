@@ -73,6 +73,8 @@ export * from './cli/setup-outcomes.ts';
 export * from './cli/stdin.ts';
 export * from './commands/setup-commands.ts';
 export * from './config/config-dir.ts';
+export * from './convert/convert-command.ts';
+export * from './convert/translate.ts';
 export * from './env/env-command.ts';
 export * from './env/env-references.ts';
 export * from './env/env-restore.ts';

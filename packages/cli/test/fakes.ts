@@ -325,10 +325,14 @@ export function scriptedPrompter(
         choice(message, choices, how && answers[0] !== 'choose' ? 'all' : next(message)),
       );
     },
-    multiselect: (message, choices) => {
+    multiselect: (message, choices, options) => {
       const answer = next(message);
-      if (!Array.isArray(answer)) throw wrong(message, 'a list', answer);
-      return Promise.resolve(answer.map((value: unknown) => choice(message, choices, value)));
+      const ticked: unknown =
+        typeof answer === 'function'
+          ? (answer as (initial: readonly string[]) => unknown)(options?.initial ?? [])
+          : answer;
+      if (!Array.isArray(ticked)) throw wrong(message, 'a list', ticked);
+      return Promise.resolve(ticked.map((value: unknown) => choice(message, choices, value)));
     },
     groupMultiselect: (message, groups, options) => {
       const answer = next(message);

@@ -96,6 +96,12 @@ export interface PushDeps {
 /** What the apply step gets: no prompter, so it cannot ask anything (T59). */
 export type PushApplyDeps = Omit<PushDeps, 'prompter'>;
 
+/** What uploading a planned setup needs. */
+export type UploadDeps = Pick<
+  PushDeps,
+  'reporter' | 'secrets' | 'api' | 'crypto' | 'codec' | 'localState' | 'cwd'
+>;
+
 /**
  * What push says without a login: its own wording, kept when push's own error class was
  * replaced by NotLoggedInError (T62).
@@ -148,6 +154,8 @@ export interface PlannedUpload {
   readonly groups?: readonly string[];
   /** What changes in the saved copy, when single things were chosen. */
   readonly changes?: SetupChanges;
+  /** It was not made from this PC's files, so this PC does not count as having it. */
+  readonly fromElsewhere?: true;
   /** What the state file notes once it is saved: things kept as saved, and a partial pull. */
   readonly note?: {
     readonly leftOut: readonly string[];
@@ -869,7 +877,7 @@ export function createPushPlanner(deps: PushDeps) {
  * and uploads it. It has no prompter, so it never asks; a setup over the size limit, or one
  * another PC replaced while this push ran, is not done.
  */
-export function createPushApplier(deps: PushApplyDeps) {
+export function createPushApplier(deps: UploadDeps) {
   const { reporter } = deps;
 
   async function uploadOne(planned: PlannedUpload, keys: PushKeys): Promise<SetupOutcome> {
@@ -914,9 +922,13 @@ export function createPushApplier(deps: PushApplyDeps) {
               },
             ),
           );
-          await deps.localState().setRevision(planned.adapter.id, scopeKey, revision, planned.note);
-          if (planned.scope.kind === 'project')
-            await deps.localState().rememberProject(deps.cwd, planned.scope.name);
+          if (planned.fromElsewhere !== true) {
+            await deps
+              .localState()
+              .setRevision(planned.adapter.id, scopeKey, revision, planned.note);
+            if (planned.scope.kind === 'project')
+              await deps.localState().rememberProject(deps.cwd, planned.scope.name);
+          }
           result = { kind: 'saved', revision, size };
         } catch (error) {
           // Another PC saved it after the plan compared revisions: never replaced unasked.

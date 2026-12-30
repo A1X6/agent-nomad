@@ -30,6 +30,7 @@ packages/cli/src/agents/
     ├── collector.ts            global and project setups → bundle files
     ├── restore-rules.ts        where each bundle file may go back (or why not)
     ├── restorer.ts             write a pulled setup
+    ├── translator.ts           optional: its half of `convert` (see opencode/translator.ts)
     └── example-adapter.ts      puts the parts together
 packages/cli/src/app.ts         ← one line: register the adapter
 packages/cli/test/example-*.test.ts

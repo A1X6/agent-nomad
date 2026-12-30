@@ -2,14 +2,14 @@
 
 Where agentnomad is today and where it is going. Dates are not promised; the order is.
 
-| Stage                               | Theme                                                                                   | Status          |
-| ----------------------------------- | --------------------------------------------------------------------------------------- | --------------- |
-| [v1](#v1-claude-code-everywhere)    | Claude Code, on every OS, zero-knowledge                                                | Released as 1.0 |
-| [v1.x](#v1x-more-agents)            | More agents: OpenCode is here; Codex, Gemini CLI, Cursor and others                     | Started         |
-| [v1.x](#v1x-data-only-agents)       | Data-only agents: add a simple agent with a data file, no code                          | Planned         |
-| [v1.x](#v1x-claudeai-account-items) | claude.ai account items: skills, plugins and connectors from the claude.ai account      | Started         |
-| [v2](#v2-one-setup-every-agent)     | One setup, every agent: turn a Claude Code setup into a Codex, Gemini or OpenCode setup | Planned         |
-| [Later](#later)                     | History, teams, a dashboard, password change, storage                                   | Ideas           |
+| Stage                               | Theme                                                                                                           | Status          |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------- |
+| [v1](#v1-claude-code-everywhere)    | Claude Code, on every OS, zero-knowledge                                                                        | Released as 1.0 |
+| [v1.x](#v1x-more-agents)            | More agents: OpenCode is here; Codex, Gemini CLI, Cursor and others                                             | Started         |
+| [v1.x](#v1x-data-only-agents)       | Data-only agents: add a simple agent with a data file, no code                                                  | Planned         |
+| [v1.x](#v1x-claudeai-account-items) | claude.ai account items: skills, plugins and connectors from the claude.ai account                              | Started         |
+| [v2](#v2-one-setup-every-agent)     | One setup, every agent: `convert` between Claude Code and OpenCode is here; other agents join as they are added | Started         |
+| [Later](#later)                     | History, teams, a dashboard, password change, storage                                                           | Ideas           |
 
 ## v1: Claude Code everywhere
 
@@ -98,7 +98,11 @@ The goal: set up one agent and have the others follow. If your Claude Code setup
 instructions, skills, MCP servers and commands, v2 can give Codex, Gemini CLI or OpenCode
 the same setup, on this PC or any other.
 
-### How it will work
+`agentnomad convert` does this today between Claude Code and OpenCode, on the saved copies on the
+account (1.5.0; see the [README](../README.md#from-one-agent-to-another)). Each new agent joins
+with its own half of the translation.
+
+### How it works
 
 ```mermaid
 flowchart LR
@@ -109,7 +113,7 @@ flowchart LR
   P -->|"write (adapter)"| CU["Cursor"]
 ```
 
-1. **A portable setup model** in `contracts`: the parts most agents share.
+1. **A portable setup model** (`packages/cli/src/agents/portable.ts`): the parts most agents share.
 
    | Part                | Claude Code                 | Codex          | Gemini CLI         | OpenCode        | Cursor                |
    | ------------------- | --------------------------- | -------------- | ------------------ | --------------- | --------------------- |
@@ -127,20 +131,17 @@ flowchart LR
 2. **Translators in adapters.** Each adapter learns two more things: read its setup into
    the portable model, and write the portable model in its own format. Adding an agent to
    v2 is again one adapter; no agent knows about any other.
-3. **A preview before anything is written.** For example
-   `agentnomad convert --from claude-code --to codex` shows what maps to what, and what
-   cannot be carried over (e.g. hooks, which most agents do not have), then asks. Existing
-   files are merged, overwritten with a backup, or skipped, as in pull.
-4. **Keep them in step.** Optionally, pull can also update the other agents from the saved
-   setup, so one push reaches every agent on every PC.
+3. **A preview before anything is saved.** `agentnomad convert --from claude-code --to opencode`
+   shows what is added, what differs and what cannot be carried over (e.g. hooks), then asks.
+4. **Keep them in step** (planned). Optionally, a push could update the other agents' saved
+   setups too, so one push reaches every agent on every PC.
 
 ### Principles
 
 - Nothing is lost silently: anything that does not translate is listed.
-- The original agent's setup stays the source of truth; translated files are marked as
-  generated, so a later run can update them.
+- Both setups stay on their own: a later run finds what is new or differs, and asks.
 - The same safety rules as pull: anything that runs programs is shown first.
-- Works offline too: converting on one PC needs no account.
+- Never looser: a permission that cannot be translated is named, not guessed.
 
 ## Later
 
