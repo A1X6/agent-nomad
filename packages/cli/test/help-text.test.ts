@@ -81,6 +81,24 @@ describe('contentsHelp (T115)', () => {
     expect(lines.slice(1).every((line) => line.startsWith('      word'))).toBe(true);
   });
 
+  it('lists a flag only some agents have under those agents only', () => {
+    const help = contentsHelp(
+      'push',
+      [
+        { displayName: 'Demo', contents: CONTENTS, ownFlags: ['--memory'] },
+        { displayName: 'Other', contents: CONTENTS, ownFlags: [] },
+      ],
+      [
+        { flag: '--memory', help: 'save the memory' },
+        { flag: '--env-values', help: 'save the values' },
+      ],
+    );
+    const [demo = '', other = ''] = help.split('What is saved (Other):');
+    expect(demo).toContain('--memory');
+    expect(other).not.toContain('--memory');
+    expect(other).toContain('--env-values');
+  });
+
   it('is empty when no agent says what its setups hold', () => {
     expect(contentsHelp('push', [], [{ flag: '--memory', help: 'save the memory' }])).toBe('');
   });

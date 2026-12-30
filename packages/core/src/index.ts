@@ -8,3 +8,4 @@ export * from './path-resolver.ts';
 export * from './paths.ts';
 export * from './project-names.ts';
 export * from './sodium-crypto.ts';
+export * from './json-text.ts';

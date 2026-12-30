@@ -48,7 +48,7 @@ const SENSITIVE_HOME_DIRS: readonly string[] = [
 ];
 
 /** `relative` (from home, `/`-separated) is `dir` or inside a `dir` folder; any case. */
-export function inHomeFolder(relative: string, dir: string): boolean {
+function inHomeFolder(relative: string, dir: string): boolean {
   const [lower, folder] = [relative.toLowerCase(), dir.toLowerCase()];
   return lower === folder || lower.startsWith(`${folder}/`) || lower.includes(`/${folder}/`);
 }
@@ -57,3 +57,34 @@ export function inHomeFolder(relative: string, dir: string): boolean {
 export function isSensitiveHomePath(relative: string): boolean {
   return SENSITIVE_HOME_DIRS.some((dir) => inHomeFolder(relative, dir));
 }
+
+/** Home folders the OS or a shell runs files from by itself (T43). */
+const AUTOSTART_HOME_DIRS: readonly string[] = [
+  'AppData/Roaming/Microsoft/Windows/Start Menu',
+  'Documents/PowerShell',
+  'Documents/WindowsPowerShell',
+  '.config/powershell',
+  '.config/autostart',
+  '.config/fish',
+  'Library/LaunchAgents',
+];
+
+/**
+ * Why a path from the home folder (`/`-separated) must never be read or written for a
+ * setup, or `null`: a folder for keys and logins, or one whose files run by themselves.
+ * Compared without case, since Windows and macOS ignore it.
+ */
+export function homePathProblem(relative: string): string | null {
+  if (isSensitiveHomePath(relative)) return 'a folder for keys and logins';
+  if (AUTOSTART_HOME_DIRS.some((dir) => inHomeFolder(relative, dir))) {
+    return 'a folder whose files run by themselves';
+  }
+  return null;
+}
+
+/** `hooks/check.SH` → `.sh`; `''` when the name has no extension. */
+export const extensionOf = (path: string) => /(\.[^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? '';
+
+/** Content that starts with `#!`, which a shell runs as a program with the executable bit. */
+export const startsWithShebang = (content: Uint8Array): boolean =>
+  content[0] === 0x23 && content[1] === 0x21;

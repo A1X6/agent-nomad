@@ -2,7 +2,14 @@ import { sameBytes } from '@agentnomad/contracts';
 import * as z from 'zod';
 
 import { isLoaderVariable } from '../../env/loader-variables.ts';
-import { JsonObjectSchema, parseJsonWith, strings, valueOrNull } from '../../system/json.ts';
+import {
+  JsonObjectSchema,
+  parseJsonWith,
+  strings,
+  valueOrNull,
+  isJsonObject,
+  settingsObject,
+} from '../../system/json.ts';
 import type { CollectedFile, ReviewedEntry, RunnableEntry } from '../adapter.ts';
 import { MCP_FILES, SETTINGS_FILES } from './env-files.ts';
 import {
@@ -15,16 +22,17 @@ import {
 import { CLAUDE_JSON_PROJECT_BUNDLE_PATH } from './project-paths.ts';
 import {
   AUTO_MODE_SETTING,
-  COMMAND_SETTINGS,
   isWatchedVariable,
   LOGIN_GATEWAY_SETTING,
   SSH_HOST_COMMANDS_SETTING,
 } from './reviewed-settings.ts';
+import { entry, newOrChanged, slashes, stable, unreadable } from '../shared/review.ts';
 import { runnableInMarkdown } from './runnable-markdown.ts';
 import {
   commandsInSettings,
   commandText,
   commandWords,
+  helperCommands,
   hookItems,
   pathWords,
 } from './settings-commands.ts';
@@ -61,38 +69,13 @@ const LIST_LABELS =
   /^(hook |setting (permissions\.(allow|additionalDirectories)|sshHostCommands)$|approved \.mcp\.json server$)/;
 
 /** Folders whose Markdown files are skills, custom commands or subagents. */
-const MARKDOWN_FOLDERS = /^(\.claude\/)?(skills|commands|agents)\//;
+const MARKDOWN_FOLDERS = /^(\.claude\/)?(skills|commands|agents|scheduled-tasks)\//;
+/** The dev servers the desktop app starts for a project; the file may hold comments. */
+const DEV_SERVERS = '.claude/launch.json';
 
 const Command = z.looseObject({ command: z.string().optional() });
 
 const parse = (file: CollectedFile) => valueOrNull(parseJsonWith(JsonObjectSchema, file.content));
-
-/** JSON with sorted keys, so two copies of the same object compare equal. */
-function stable(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
-  if (typeof value === 'object' && value !== null) {
-    const entries = Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-
-/** Restored paths use forward slashes on Windows (T10), existing ones often backslashes. */
-const slashes = (command: string) => command.replace(/\\/g, '/');
-
-const entry = (file: string, label: string, command: string, identity = slashes(command)) => ({
-  file,
-  label,
-  command,
-  identity,
-});
-
-/**
- * A part of a file that cannot be read as Claude Code expects (SEC-01): shown as its JSON,
- * so pull still asks about it instead of leaving it out of the review.
- */
-const unreadable = (file: string, label: string, value: unknown) =>
-  entry(file, `${label} (unreadable)`, stable(value), stable(value));
 
 /**
  * An MCP server as shown: what runs or where it connects, plus what else it carries. Also an
@@ -147,12 +130,10 @@ function settingsEntries(file: CollectedFile, json: Record<string, unknown>): Ru
   if (statusLine.success && statusLine.data.command !== undefined) {
     entries.push(entry(file.path, 'status line', statusLine.data.command));
   }
-  for (const key of COMMAND_SETTINGS) {
-    const value = json[key];
-    const nested = Command.safeParse(value);
-    const command =
-      typeof value === 'string' ? value : nested.success ? nested.data.command : undefined;
-    if (command !== undefined) entries.push(entry(file.path, `setting ${key}`, command));
+  for (const { key, command } of helperCommands(json)) {
+    if (key !== SSH_HOST_COMMANDS_SETTING) {
+      entries.push(entry(file.path, `setting ${key}`, command));
+    }
   }
   // One entry each, and one that cannot be read is shown as its JSON (SEC-01).
   const hosts = json[SSH_HOST_COMMANDS_SETTING];
@@ -251,6 +232,30 @@ function serverEntries(file: CollectedFile, servers: unknown): RunnableEntry[] {
  * stop Claude Code asking, MCP servers (the whole definition is compared), and skill,
  * command and subagent files with commands that run by themselves.
  */
+/** The dev servers of `launch.json`: `runtimeExecutable` with its arguments, or a Node `program`. */
+function devServerEntries(file: CollectedFile): RunnableEntry[] {
+  const configurations = settingsObject(file.content)?.['configurations'];
+  if (!Array.isArray(configurations)) {
+    return [unreadable(file.path, 'dev servers', new TextDecoder().decode(file.content))];
+  }
+  return (configurations as unknown[]).map((server) => {
+    if (!isJsonObject(server)) return unreadable(file.path, 'dev server', server);
+    const text = (key: string) => (typeof server[key] === 'string' ? server[key] : '');
+    const command = [
+      text('runtimeExecutable') || 'node',
+      ...strings(server['runtimeArgs']),
+      text('program'),
+      ...strings(server['args']),
+    ];
+    const env = isJsonObject(server['env']) ? Object.keys(server['env']) : [];
+    const shown = [
+      command.filter((word) => word !== '').join(' '),
+      ...(env.length > 0 ? [`(env: ${env.join(', ')})`] : []),
+    ].join('  ');
+    return entry(file.path, `dev server ${text('name')}`.trim(), shown, slashes(stable(server)));
+  });
+}
+
 function runnableEntries(files: readonly CollectedFile[]): RunnableEntry[] {
   const entries: RunnableEntry[] = [];
   for (const file of files) {
@@ -261,6 +266,10 @@ function runnableEntries(files: readonly CollectedFile[]): RunnableEntry[] {
       if (found.length > 0) {
         entries.push(entry(file.path, `${label} ${file.path}`, found.join(', '), stable(found)));
       }
+      continue;
+    }
+    if (file.path === DEV_SERVERS) {
+      entries.push(...devServerEntries(file));
       continue;
     }
     const json = SETTINGS_FILES.has(file.path) || MCP_FILES.has(file.path) ? parse(file) : null;
@@ -328,26 +337,10 @@ export function reviewRunnable(
 ): ReviewedEntry[] {
   const here = runnableEntries(current);
   const entries = runnableEntries(incoming);
-  // Lookup tables, not a search per entry or file: a setup may hold thousands (PERF-01).
-  const hereLabels = new Map<string, Set<string>>();
-  for (const existing of here) {
-    const identities = hereLabels.get(existing.label) ?? new Set<string>();
-    identities.add(existing.identity);
-    hereLabels.set(existing.label, identities);
-  }
+  const commands = newOrChanged(entries, here, (label) => LIST_LABELS.test(label));
   const currentByPath = new Map(current.map((file) => [file.path, file]));
-  const commands: ReviewedEntry[] = entries
-    .filter((item) => hereLabels.get(item.label)?.has(item.identity) !== true)
-    .map((item) => ({
-      ...item,
-      // A named entry (not one of a list) that is here with another definition is a change.
-      change:
-        !LIST_LABELS.test(item.label) && hereLabels.has(item.label)
-          ? ('changed' as const)
-          : ('new' as const),
-    }));
 
-  const newOrChanged = (file: CollectedFile) => {
+  const changeOf = (file: CollectedFile) => {
     const existing = currentByPath.get(file.path);
     if (existing && sameBytes(existing.content, file.content)) return null;
     return existing ? ('changed' as const) : ('new' as const);
@@ -361,7 +354,7 @@ export function reviewRunnable(
     ...[...entries, ...here].map((item) => commandWords(item.command)),
     ...settingsRuns,
   ]).flatMap((file) => {
-    const change = newOrChanged(file);
+    const change = changeOf(file);
     if (change === null) return [];
     const shown = file.path.startsWith(HOME_SCRIPTS_PREFIX)
       ? `~/${file.path.slice(HOME_SCRIPTS_PREFIX.length)}`
@@ -374,7 +367,7 @@ export function reviewRunnable(
   const tools: ReviewedEntry[] = incoming
     .filter((file) => TOOL_SETTINGS_BUNDLE_PATHS.has(file.path))
     .flatMap((file) => {
-      const change = newOrChanged(file);
+      const change = changeOf(file);
       if (change === null) return [];
       const shown = `~/${file.path.slice(HOME_SCRIPTS_PREFIX.length)}`;
       return [{ ...entry(file.path, 'tool settings (can run commands)', shown), change }];

@@ -57,10 +57,11 @@ describe('the agentnomad executable', () => {
 });
 
 describe('agentnomad agents (T28 done-when)', () => {
-  it('lists Claude Code, not found in an empty home with no claude on PATH', () => {
+  it('lists every agent, not found in an empty home with none on PATH', () => {
     const result = agentnomad('agents');
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('✗ Claude Code  not found on this PC');
-    expect(result.stdout).toContain('0 of 1 supported agent found on this PC.');
+    expect(result.stdout).toContain('✗ OpenCode  not found on this PC');
+    expect(result.stdout).toContain('0 of 2 supported agents found on this PC.');
   });
 });

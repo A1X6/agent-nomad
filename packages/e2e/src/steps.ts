@@ -13,6 +13,7 @@ import { expect } from 'vitest';
 import { FAKE_CLAUDE, MOD_HOOKS, MOD_MODULE, writeLocalMarketplace, writeMod } from './fixtures.ts';
 import { expectNoLeaks, secretsOf, type Known } from './leaks.ts';
 import type { LocalServer } from './local-server.ts';
+import { opencodeFirstPc, opencodeSecondPc, opencodeThirdPc } from './opencode-steps.ts';
 import { forward, isExecutable, newPc, read, write, type Pc, type RunResult } from './pc.ts';
 
 /** A throwaway account on the throwaway local server; strong enough for the T23 policy. */
@@ -173,6 +174,22 @@ function settingsOf(json: string): { theme?: string; model?: string; hook?: stri
   };
 }
 
+/** Places the Claude Code docs name beside the usual ones, and the script a setting runs. */
+const MORE_HOME: Readonly<Record<string, string>> = {
+  '.claude/claude-security-guidance.md': 'Never log a token.\n',
+  '.claude/security-patterns.yaml': 'patterns: []\n',
+  '.claude/scheduled-tasks/audit/SKILL.md': 'Audit the dependencies.\n',
+  'bin/suggest.sh': HOOK_SCRIPT,
+};
+const MORE_PROJECT: Readonly<Record<string, string>> = {
+  'REVIEW.md': 'Flag missing tests.\n',
+  '.claude/launch.json':
+    '{ // comment\n  "configurations": [{ "name": "web", "program": "server.js" }] }\n',
+  '.claude/approvals.yml': 'rules: []\n',
+  '.claude/classifiers/risk/def.yml': 'question: How risky?\n',
+};
+const at = (folder: string, path: string) => join(folder, ...path.split('/'));
+
 /**
  * What the first PC saved, as it must look on `pc`: home paths are this PC's, the hook
  * script is LF and runnable, and preferences merged into `~/.claude.json` keep its login.
@@ -207,6 +224,12 @@ async function expectRestored(pc: Pc, edited: boolean): Promise<void> {
     expect(claudeJson.mcpServers).toEqual({ docs: { command: 'npx', args: ['-y', 'docs-mcp'] } });
     // In this PC's entry for the folder pull ran in, keyed as Claude Code does here (T109).
     expect(claudeJson.projects?.[projectKey(pc)]).toEqual(PROJECT_CLAUDE_JSON);
+  }
+  for (const [path, text] of Object.entries(MORE_HOME)) {
+    expect(await read(at(pc.home, path)), path).toBe(text);
+  }
+  for (const [path, text] of Object.entries(MORE_PROJECT)) {
+    expect(await read(at(pc.project, path)), path).toBe(text);
   }
   expect(await read(join(pc.project, 'CLAUDE.md'))).toBe('Project rules.\n');
   expect(JSON.parse(await read(join(pc.project, '.mcp.json')))).toEqual(MCP_JSON);
@@ -311,8 +334,15 @@ async function firstPc({ server, keychain }: StepContext): Promise<void> {
         theme: 'dark',
         hooks: { Stop: [{ hooks: [{ type: 'command', command: hookCommand(pc) }] }] },
         env: { [PLUGIN_DIRS]: pluginDirsFirst(pc).join(delimiter) },
+        fileSuggestion: { type: 'command', command: '~/bin/suggest.sh' },
       }),
     );
+    for (const [path, text] of Object.entries(MORE_HOME)) {
+      await write(at(pc.home, path), text, path.endsWith('.sh'));
+    }
+    for (const [path, text] of Object.entries(MORE_PROJECT)) {
+      await write(at(pc.project, path), text);
+    }
     // T104: the plugin folders that value names, and the local marketplace with its mod.
     for (const dir of pluginDirsFirst(pc)) await writeMod(dir, basename(dir));
     await writeLocalMarketplace(localMarket(pc), LOCAL_MARKET);
@@ -748,10 +778,16 @@ export const STEPS = {
   '1': async (context: StepContext) => {
     await firstPc(context);
     await gateFirstPc(context);
+    await opencodeFirstPc(context);
   },
   '2': async (context: StepContext) => {
     await secondPc(context);
     await gateSecondPc(context);
+    await opencodeSecondPc(context);
   },
-  '3': thirdPc,
+  // Its account is deleted first: the last step checks that nothing is left on the server.
+  '3': async (context: StepContext) => {
+    await opencodeThirdPc(context);
+    await thirdPc(context);
+  },
 } as const;

@@ -20,12 +20,7 @@ import {
 } from '../../src/agents/claude-code/claude-code-paths.data.ts';
 import { WATCHED_SETTINGS } from '../../src/agents/claude-code/reviewed-settings.ts';
 import { compareVersions } from '../../src/agents/notices.ts';
-
-export interface ChangelogSection {
-  readonly version: string;
-  /** Only the entries that may change where Claude Code keeps things (see `RELEVANT`). */
-  readonly lines: readonly string[];
-}
+import { bullets, firstSegment, sectionsMarkdown, type ChangelogSection } from './report.ts';
 
 export interface DriftReport {
   readonly latestVersion: string;
@@ -62,9 +57,6 @@ export interface DriftInput {
  * the config folder instead of the home folder; the data file handles it separately.
  */
 const CONFIG_DIR_ONLY = ['.claude.json'];
-
-/** First path segment: `skills/synced` → `skills`, `.claude/rules` → `.claude`. */
-const firstSegment = (path: string) => path.split('/')[0] ?? path;
 
 /**
  * Every top-level name the data file accounts for, in `~/.claude` or a project's `.claude`:
@@ -163,18 +155,6 @@ export function changelogSince(markdown: string, afterVersion: string): Changelo
   return sections.sort((a, b) => compareVersions(b.version, a.version));
 }
 
-/**
- * A changelog line as it is shown in the issue (T48): text from outside the repository, so an
- * @mention cannot notify anyone and an image (Markdown or HTML: `<` is shown as text) cannot
- * load from elsewhere.
- */
-export function inert(line: string): string {
-  return line
-    .replace(/@(?=[A-Za-z0-9])/g, '@\u200b')
-    .replace(/!\[/g, '!\\[')
-    .replace(/</g, '&lt;');
-}
-
 export function driftReport(input: DriftInput): DriftReport {
   const known = knownTopLevelNames(input.paths);
   const unknownInDocs = docsTopLevelNames(input.directoryDocs).filter((name) => !known.has(name));
@@ -202,8 +182,6 @@ export function driftReport(input: DriftInput): DriftReport {
       changelog.length > 0,
   };
 }
-
-const bullets = (items: readonly string[]) => items.map((item) => `- \`${item}\``).join('\n');
 
 /**
  * The GitHub issue (or job summary) for a report, in Markdown. It holds no link to the run,
@@ -244,9 +222,7 @@ export function reportMarkdown(report: DriftReport): string {
     parts.push(
       '## Changelog entries to review',
       'Entries that may change where Claude Code keeps things ([CHANGELOG](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)):',
-      ...report.changelog.map(
-        (section) => `### ${section.version}\n${section.lines.map(inert).join('\n')}`,
-      ),
+      ...sectionsMarkdown(report.changelog),
     );
   }
   if (report.hasFindings) {

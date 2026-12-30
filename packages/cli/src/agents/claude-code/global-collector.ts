@@ -8,6 +8,7 @@ import {
   jsonFile,
   uniqueByPath,
 } from '../shared/file-gathering.ts';
+import type { ProgramCli } from '../shared/program-cli.ts';
 import {
   ACCOUNT_PLUGINS_PART,
   collectAccountPlugins,
@@ -39,8 +40,8 @@ import {
 } from './global-paths.ts';
 import { hookScripts, onceEachScript, type SkippedScript } from './hook-scripts.ts';
 import { localMarketplaceFiles } from './local-marketplaces.ts';
+import { nameMcpPrograms } from './mcp-programs.ts';
 import { pluginDirFiles } from './plugin-dirs.ts';
-import type { ProgramCli } from './plugin-sync.ts';
 import { collectPluginData, PLUGIN_DATA_PART, restoredPluginIds } from './plugin-data.ts';
 import { pluginFiles } from './plugins.ts';
 import { collectMemoryFolder } from './project-collector.ts';
@@ -235,6 +236,7 @@ export function createClaudeCodeGlobalCollector(options: GlobalCollectorOptions)
 
       const selected = await claudeJson();
       if (selected) found.push(selected);
+      await nameMcpPrograms(found, { ...options, folder: baseDir }, collectOptions.onSkipped);
 
       const plugins = { baseDir, platform: options.platform, scope: { kind: 'global' } } as const;
       found.push(...(await pluginFiles(plugins)));

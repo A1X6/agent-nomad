@@ -46,7 +46,7 @@ describe('restore rules: refuses what a collector never produces', () => {
     ['skills/probe-mod/.claude-plugin/types/register.d.ts', 'Claude Code generates it'],
     ['unknown.json', 'not part of a Claude Code setup'],
     ['.agentnomad/home/.ssh/id_ed25519', 'a folder for keys and logins'],
-    ['.agentnomad/home/.bashrc', 'no hook or status line in this setup runs it'],
+    ['.agentnomad/home/.bashrc', 'no hook, status line or other setting of this setup runs it'],
     // Files that run by themselves, never shown in the pull review (T38, T43).
     [
       '.agentnomad/home/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/update.bat',
@@ -107,7 +107,7 @@ describe('restore rules: refuses what a collector never produces', () => {
     });
     expect(globalDestination('.agentnomad/home/scripts/other.sh', scripts)).toEqual({
       kind: 'refused',
-      reason: 'no hook or status line in this setup runs it',
+      reason: 'no hook, status line or other setting of this setup runs it',
     });
     // Known tool settings are not run, so they need no hook.
     expect(
@@ -138,8 +138,8 @@ describe('restore rules: refuses what a collector never produces', () => {
     ['chrome/chrome-native-host.bat', 'never synced'],
     ['local/node_modules/@anthropic-ai/claude-code/cli.js', 'never synced'],
     ['Chrome/chrome-native-host.bat', 'never synced'],
-    ['anything/else/run.ps1', 'no hook or status line in this setup runs it'],
-    ['run.sh', 'no hook or status line in this setup runs it'],
+    ['anything/else/run.ps1', 'no hook, status line or other setting of this setup runs it'],
+    ['run.sh', 'no hook, status line or other setting of this setup runs it'],
   ])('global: a script outside the synced folders that no hook runs: %s', (path, reason) => {
     expect(globalDestination(path, new Set())).toEqual({ kind: 'refused', reason });
   });

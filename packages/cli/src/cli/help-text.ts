@@ -32,7 +32,8 @@ export const ENV_VALUES_NONE = 'none';
  * The optional parts' flags carry their own help (`OptionalPart.flagHelp`).
  */
 export const FLAG_HELP = {
-  agent: 'which agents to work on, comma-separated (e.g. claude-code); asked when not given',
+  agent:
+    'which agents to work on, comma-separated (e.g. claude-code,opencode); asked when not given',
   global: "the global setup: the agent's own folder in your home (e.g. ~/.claude)",
   project:
     "a project setup, by the name it was saved under (push: this folder's project; pull: written into this folder)",
@@ -142,6 +143,8 @@ export interface ChosenFlag {
 export interface AgentHelp {
   readonly displayName: string;
   readonly contents: AgentContents;
+  /** Flags for something only some agents have (e.g. `--memory`), which this one does have. */
+  readonly ownFlags?: readonly string[];
 }
 
 /**
@@ -157,16 +160,18 @@ export function contentsHelp(
   const groups = CONTENT_GROUPS[which];
   const item = (label: string, items: readonly string[]) =>
     wrap('    ', `${label}: ${items.join(', ')}`);
-  const sections = agents.map(({ displayName, contents }) =>
+  const notForAll = new Set(agents.flatMap(({ ownFlags }) => ownFlags ?? []));
+  const sections = agents.map(({ displayName, contents, ownFlags = [] }) =>
     [
       `${groups.title} (${displayName}):`,
       `  ${groups.always}:`,
       item(contents.globalLabel, [...contents.global, ...contents.globalAlso]),
       item('a project', [...contents.project, ...contents.projectAlso]),
       `  ${groups.chosen}:`,
-      ...[...chosen, ...(which === 'push' && contents.picked ? [contents.picked] : [])].map(
-        ({ flag, help }) => wrap('    ', `${flag}: ${help}`),
-      ),
+      ...[
+        ...chosen.filter(({ flag }) => !notForAll.has(flag) || ownFlags.includes(flag)),
+        ...(which === 'push' && contents.picked ? [contents.picked] : []),
+      ].map(({ flag, help }) => wrap('    ', `${flag}: ${help}`)),
       `  ${groups.never}:`,
       item(contents.globalLabel, [...contents.globalNever, ...contents.globalNeverAlso]),
       item('a project', contents.projectNever),

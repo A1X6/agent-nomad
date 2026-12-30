@@ -31,6 +31,16 @@ const NO_KEYCHAIN = `data:text/javascript,${encodeURIComponent(
 /** Settings that would point the CLI at the real user's setup instead of this PC's. */
 const INHERITED_OUT = /^(XDG_CONFIG_HOME|CLAUDE_CONFIG_DIR|CLAUDE_CODE_.*|AGENTNOMAD_.*)$/i;
 
+/**
+ * The PATH without the folder OpenCode's own installer uses: a simulated PC has OpenCode only when
+ * the test gives it a setup, not because the real PC has it.
+ */
+const withoutOpencode = (path: string) =>
+  path
+    .split(delimiter)
+    .filter((folder) => !/[\\/]\.opencode[\\/]bin[\\/]?$/.test(folder))
+    .join(delimiter);
+
 export interface RunResult {
   readonly code: number | null;
   readonly stdout: string;
@@ -77,7 +87,8 @@ export async function newPc(
 
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !INHERITED_OUT.test(key)) env[key] = value;
+    if (value === undefined || INHERITED_OUT.test(key)) continue;
+    env[key] = key.toUpperCase() === 'PATH' ? withoutOpencode(value) : value;
   }
   Object.assign(env, {
     HOME: home,

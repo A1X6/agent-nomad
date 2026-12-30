@@ -1,12 +1,7 @@
-import { underFolder } from '../shared/bundle-paths.ts';
+import { underFolder, homePathProblem } from '../shared/bundle-paths.ts';
 import { pathsOf } from '../shared/detector-system.ts';
 import { bundlePathInside } from '../shared/file-gathering.ts';
-import {
-  GLOBAL_REFUSED,
-  HOME_SCRIPTS_PREFIX,
-  homePathProblem,
-  SCRIPT_EXTENSIONS,
-} from './global-paths.ts';
+import { GLOBAL_REFUSED, HOME_SCRIPTS_PREFIX, SCRIPT_EXTENSIONS } from './global-paths.ts';
 import { PROJECT_NEVER_SYNCED } from './project-paths.ts';
 import { commandsInSettings, pathWords } from './settings-commands.ts';
 

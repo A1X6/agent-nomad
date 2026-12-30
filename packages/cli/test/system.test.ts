@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 
 import { nodeManagedSettingsSystem } from '../src/agents/claude-code/managed-settings.ts';
-import { createProgramCli, type StartProgram } from '../src/agents/claude-code/plugin-sync.ts';
+import { createProgramCli, type StartProgram } from '../src/agents/shared/program-cli.ts';
 import {
   createClaudeRunningCheck,
   systemProcessLister,

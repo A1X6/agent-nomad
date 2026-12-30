@@ -1,3 +1,4 @@
+import { isPlainObject, parseJsonText } from '@agentnomad/core';
 import * as z from 'zod';
 
 /** Any JSON object, its values unchecked: the first check of a settings or state file. */
@@ -33,6 +34,25 @@ export function parseJsonWith<S extends z.ZodType>(
   const issue = parsed.error.issues[0];
   const where = issue?.path.map(String).join('.') ?? '';
   return { problem: `${where === '' ? '' : `${where}: `}${issue?.message ?? 'unexpected format'}` };
+}
+
+/** A settings file as a JSON object, also with comments and trailing commas; `null`: it is none. */
+export function settingsObject(content: string | Uint8Array): Record<string, unknown> | null {
+  const value = parseJsonText(
+    typeof content === 'string' ? content : new TextDecoder().decode(content),
+  );
+  return isPlainObject(value) ? value : null;
+}
+
+/** Whether a settings file's text is JSON only when comments and trailing commas are allowed. */
+export function holdsComments(text: string): boolean {
+  if (settingsObject(text) === null) return false;
+  try {
+    JSON.parse(text);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /** The value of a {@link JsonResult}, or `null` when it could not be read. */

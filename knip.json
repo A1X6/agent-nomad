@@ -6,7 +6,7 @@
       "entry": ["src/fake-claude.ts"]
     },
     "packages/cli": {
-      "entry": ["scripts/build-release.ts", "scripts/drift/check-claude-code.ts"],
+      "entry": ["scripts/build-release.ts", "scripts/drift/check-*.ts"],
       "project": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.ts"]
     },
     "packages/server": {

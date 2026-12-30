@@ -9,6 +9,17 @@ import * as z from 'zod';
 /** Where Claude Code keeps mods one session is developing: `dev-mods/<session>/<mod>/` (T103). */
 const DEV_MODS = 'dev-mods';
 
+/**
+ * The rules of the security-guidance plugin, read from `~/.claude/` and a project's `.claude/`
+ * (security-guidance docs, 2.1.358): prose, and patterns it matches edits against.
+ */
+const SECURITY_RULES = [
+  'claude-security-guidance.md',
+  'security-patterns.yaml',
+  'security-patterns.yml',
+  'security-patterns.json',
+];
+
 const RAW = {
   /** Bumped when the meaning of an entry changes. */
   version: 1,
@@ -25,11 +36,13 @@ const RAW = {
      * user's own prompt for a bare `/loop` (T113): the 2.1.296 program reads it as text into the
      * prompt, cut at 25,000 bytes, and runs nothing from it.
      */
-    files: ['settings.json', 'CLAUDE.md', 'keybindings.json', 'loop.md'],
+    files: ['settings.json', 'CLAUDE.md', 'keybindings.json', 'loop.md', ...SECURITY_RULES],
     /**
      * Folders taken whole. `hooks/` (T112) is where users keep the scripts their hooks run:
      * Claude Code never loads it by itself, a script there runs only when a settings file
-     * names it, and pull shows every such setting for review first.
+     * names it, and pull shows every such setting for review first. `scheduled-tasks/` holds the
+     * prompts of the desktop app's scheduled tasks (one `SKILL.md` each); when each runs is kept
+     * by the app, not in the file (desktop-scheduled-tasks docs, 2.1.358).
      */
     folders: [
       'rules',
@@ -40,6 +53,7 @@ const RAW = {
       'output-styles',
       'themes',
       'hooks',
+      'scheduled-tasks',
     ],
     /** Opt-in: subagent memory with `memory: user` (auto memory is per project). */
     memoryFolders: ['agent-memory'],
@@ -179,19 +193,57 @@ const RAW = {
   },
 
   project: {
-    /** Files in the project root; `CLAUDE.local.md` is personal and usually gitignored. */
-    rootFiles: ['CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', '.mcp.json', '.worktreeinclude'],
+    /**
+     * Files in the project root; `CLAUDE.local.md` is personal and usually gitignored. `/code-review`
+     * follows `REVIEW.md` (2.1.333).
+     */
+    rootFiles: [
+      'CLAUDE.md',
+      'CLAUDE.local.md',
+      'AGENTS.md',
+      'REVIEW.md',
+      '.mcp.json',
+      '.worktreeinclude',
+    ],
     /**
      * Single files in `<project>/.claude/`; `loop.md` wins over the global one (T113), and
-     * `AGENTS.md` is read there as in the project root (memory docs, 2.1.358).
+     * `AGENTS.md` is read there as in the project root (memory docs, 2.1.358). `launch.json` has the
+     * dev servers the desktop app starts, and `approvals.yml` the rules of Claude Approvals.
      */
-    claudeFiles: ['settings.json', 'settings.local.json', 'CLAUDE.md', 'AGENTS.md', 'loop.md'],
+    claudeFiles: [
+      'settings.json',
+      'settings.local.json',
+      'CLAUDE.md',
+      'AGENTS.md',
+      'loop.md',
+      'launch.json',
+      'approvals.yml',
+      ...SECURITY_RULES,
+      ...SECURITY_RULES.map((name) => name.replace(/(\.[a-z]+)$/, '.local$1')),
+    ],
     /** Folders in `<project>/.claude/`, taken whole; `hooks/` as in the base folder (T112). */
-    claudeFolders: ['rules', 'skills', 'commands', 'agents', 'workflows', 'output-styles', 'hooks'],
+    claudeFolders: [
+      'rules',
+      'skills',
+      'commands',
+      'agents',
+      'workflows',
+      'output-styles',
+      'hooks',
+      // The questions Claude Approvals asks about a pull request.
+      'classifiers',
+    ],
     /** Opt-in: subagent memory with `memory: project`. */
     memoryFolders: ['agent-memory'],
     /** Never taken from a project (paths from the project root). */
-    neverSynced: ['.git', '.claude/agent-memory-local', '.claude/worktrees'],
+    neverSynced: [
+      '.git',
+      '.claude/agent-memory-local',
+      '.claude/worktrees',
+      // Tasks a session scheduled, and their lock: they belong to that session on that PC.
+      '.claude/scheduled_tasks.json',
+      '.claude/scheduled_tasks.lock',
+    ],
     /** Known entries in `<project>/.claude/` that are left out on purpose. */
     knownState: [],
   },
@@ -334,21 +386,6 @@ const RAW = {
     '.lua',
   ],
 
-  /**
-   * Home folders the OS or a shell runs files from by itself (T43): never written, even when
-   * a hook names a file there, since the file would keep running after the hook is removed.
-   * Matched anywhere in a path too (a Documents folder moved into OneDrive).
-   */
-  autostartHomeDirs: [
-    'AppData/Roaming/Microsoft/Windows/Start Menu',
-    'Documents/PowerShell',
-    'Documents/WindowsPowerShell',
-    '.config/powershell',
-    '.config/autostart',
-    '.config/fish',
-    'Library/LaunchAgents',
-  ],
-
   /** Settings files of known status line and hook tools, from the home folder. */
   toolConfigFiles: { ccstatusline: ['.config/ccstatusline/settings.json'] },
 
@@ -441,7 +478,6 @@ const PathsDataSchema = z.strictObject({
   claudeJsonProjectKeys: names,
   lookSettings: names,
   scriptExtensions: z.array(z.string().regex(/^\.[a-z0-9]+$/)),
-  autostartHomeDirs: names,
   toolConfigFiles: z.record(z.string(), names),
   runtimeCommands: names,
   packageRunners: names,

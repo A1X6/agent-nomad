@@ -1,14 +1,9 @@
 import { printableLine } from '../../ui/printable.ts';
 import { RESERVED_DIR, type CollectedFile } from '../adapter.ts';
-import { underFolder } from '../shared/bundle-paths.ts';
+import { extensionOf, underFolder, homePathProblem } from '../shared/bundle-paths.ts';
 import { pathsOf } from '../shared/detector-system.ts';
 import { bundlePathInside } from '../shared/file-gathering.ts';
-import {
-  GLOBAL_REFUSED,
-  HOME_SCRIPTS_PREFIX,
-  extensionOf,
-  homePathProblem,
-} from './global-paths.ts';
+import { GLOBAL_REFUSED, HOME_SCRIPTS_PREFIX } from './global-paths.ts';
 import { PROJECT_NEVER_SYNCED } from './project-paths.ts';
 
 /*

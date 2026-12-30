@@ -1,15 +1,8 @@
-import { createHash } from 'node:crypto';
 import { readdir, readFile, stat, utimes } from 'node:fs/promises';
 import type { PlatformPath } from 'node:path';
-import { promisify } from 'node:util';
-import { gunzip, gzip } from 'node:zlib';
-
-import { MAX_BUNDLE_BYTES } from '@agentnomad/contracts';
-import * as z from 'zod';
 
 import { writeFileAtomically } from '../../system/files.ts';
 import { JsonObjectSchema, parseJsonWith, valueOrNull } from '../../system/json.ts';
-import { formatSize } from '../../ui/format-size.ts';
 import { printableLine } from '../../ui/printable.ts';
 import {
   RESERVED_DIR,
@@ -21,7 +14,21 @@ import {
   type SetupItem,
 } from '../adapter.ts';
 import { pathsOf } from '../shared/detector-system.ts';
-import { jsonFile } from '../shared/file-gathering.ts';
+import {
+  CHATS_GROUP,
+  CHATS_PREFIX,
+  chatItemId,
+  chatLabel,
+  chatThing,
+  eachOf,
+  MAX_CHAT_BYTES,
+  oneLine,
+  packed,
+  savedIn,
+  tooLarge,
+  unpacked,
+  type Saved,
+} from '../shared/saved-chats.ts';
 import { findProjectFolder, type ProjectFolderInput } from './auto-memory.ts';
 import type { ClaudeCodeRestorer } from './restorer.ts';
 
@@ -33,11 +40,6 @@ import type { ClaudeCodeRestorer } from './restorer.ts';
  * 2.1.358 against a stand-in API), so only the chat's own file is saved, byte for byte.
  */
 
-/** The group chats are listed under. */
-export const CHATS_GROUP = 'chats';
-
-/** One file per chat: in a project setup `<id>.json`, in a global one `<folder>/<id>.json`. */
-const CHATS_PREFIX = `${RESERVED_DIR}/chats/`;
 /** The typed prompts, in a global setup. */
 const PROMPTS_PATH = `${RESERVED_DIR}/typed-prompts.json`;
 const PROMPTS_ID = 'chats/typed-prompts';
@@ -46,45 +48,8 @@ const PROMPTS_ID = 'chats/typed-prompts';
 export const isChatPath = (path: string): boolean =>
   path.startsWith(CHATS_PREFIX) || path === PROMPTS_PATH;
 
-/** Chats over this are never read whole, on push or when unpacked by pull. */
-const MAX_CHAT_BYTES = 64 * 1024 * 1024;
-/** How many chats are read and compressed at once. */
-const AT_ONCE = 4;
-const TITLE_LENGTH = 60;
-
 const SESSION_FILE = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/;
 const PROJECT_FOLDER = /^[A-Za-z0-9-]{1,255}$/;
-
-/**
- * A saved chat. `data` is its file compressed, as base64url: that alphabet has no `/`, so making
- * the bundle's home paths portable can never change it.
- */
-const SavedSchema = z.looseObject({
-  title: z.string(),
-  /** The name of the folder it was started in. */
-  project: z.string().optional(),
-  updatedAt: z.iso.datetime(),
-  /** Of the file itself, before compression. */
-  bytes: z.int().min(1).max(MAX_CHAT_BYTES),
-  sha256: z.string().regex(/^[0-9a-f]{64}$/),
-  data: z.string().regex(/^[A-Za-z0-9_-]+$/),
-});
-type Saved = z.infer<typeof SavedSchema>;
-
-const zip = promisify(gzip);
-const unzip = promisify(gunzip);
-const sha256 = (content: Uint8Array) => createHash('sha256').update(content).digest('hex');
-
-/** Read once per file: a list of chats asks for the same one many times. */
-const savedByFile = new WeakMap<CollectedFile, { readonly saved: Saved | null }>();
-
-function savedIn(file: CollectedFile): Saved | null {
-  const known = savedByFile.get(file);
-  if (known !== undefined) return known.saved;
-  const saved = valueOrNull(parseJsonWith(SavedSchema, file.content));
-  savedByFile.set(file, { saved });
-  return saved;
-}
 
 /** What a chat's file says of itself; `null`: nothing a person wrote is in it. */
 interface ChatFacts {
@@ -92,11 +57,6 @@ interface ChatFacts {
   readonly project: string | undefined;
   readonly updatedAt: string | undefined;
 }
-
-const oneLine = (text: string) => {
-  const line = text.replace(/\s+/g, ' ').trim();
-  return line.length > TITLE_LENGTH ? `${line.slice(0, TITLE_LENGTH - 1)}…` : line;
-};
 
 /** The value of `key` in the last line of the type `type`, without reading every line as JSON. */
 function lastOf(text: string, type: string, key: string): string | null {
@@ -178,43 +138,8 @@ async function chatsIn(path: PlatformPath, dir: string, prefix: string): Promise
   });
 }
 
-/** Runs `work` on each of `all`, at most {@link AT_ONCE} at a time; the order is kept. */
-async function eachOf<T, R>(all: readonly T[], work: (one: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = [];
-  let next = 0;
-  const run = async () => {
-    for (let index = next++; index < all.length; index = next++) {
-      results[index] = await work(all[index] as T);
-    }
-  };
-  await Promise.all(Array.from({ length: AT_ONCE }, run));
-  return results;
-}
-
 /** `content` without a last line that is still being written. */
 const wholeLines = (content: Buffer) => content.subarray(0, content.lastIndexOf(0x0a) + 1);
-
-/** The saved form of a file; `null` when it is too large even compressed. */
-async function packed(
-  bundlePath: string,
-  content: Uint8Array,
-  facts: Pick<Saved, 'title' | 'updatedAt'> & { readonly project?: string | undefined },
-): Promise<CollectedFile | { readonly tooLarge: number }> {
-  const data = await zip(content);
-  if (data.byteLength >= MAX_BUNDLE_BYTES) return { tooLarge: data.byteLength };
-  const saved: Saved = {
-    title: facts.title,
-    ...(facts.project !== undefined && { project: facts.project }),
-    updatedAt: facts.updatedAt,
-    bytes: content.byteLength,
-    sha256: sha256(content),
-    data: data.toString('base64url'),
-  };
-  return jsonFile(bundlePath, saved);
-}
-
-const tooLarge = (size: number, how: string) =>
-  `it is ${formatSize(size)}${how}, and a saved setup holds ${formatSize(MAX_BUNDLE_BYTES)}`;
 
 /**
  * The chats the user may pick: of every project for a global setup, of this one for a project.
@@ -279,20 +204,9 @@ async function typedPrompts(input: ChatsInput) {
   return packed(PROMPTS_PATH, content, { title: 'Typed prompts', updatedAt });
 }
 
-const chatItemId = (sessionId: string) => `chats/${sessionId}`;
-
 /** The thing a saved chat or the typed prompts are, for the list the user ticks. */
 export function chatItem(file: CollectedFile): SetupItem {
-  const saved = savedIn(file);
-  const size = formatSize(
-    saved === null ? file.content.byteLength : Math.round(saved.data.length * 0.75),
-  );
-  const common = {
-    group: CHATS_GROUP,
-    pickedOnly: true,
-    files: [file],
-    ...(saved !== null && { fingerprint: saved.sha256 }),
-  } as const;
+  const { saved, size, common } = chatThing(file);
   if (file.path === PROMPTS_PATH) {
     const label = `Prompts you typed (up arrow, Ctrl+R), ${size}`;
     return { ...common, id: PROMPTS_ID, label };
@@ -301,11 +215,7 @@ export function chatItem(file: CollectedFile): SetupItem {
   const id = (parts.at(-1) ?? '').replace(/\.json$/, '');
   // A project's own chats need no project name.
   const project = parts.length > 1 ? `${saved?.project ?? parts[0] ?? ''}: ` : '';
-  const label =
-    saved === null
-      ? `${project}${id}`
-      : `${project}${saved.title} (${saved.updatedAt.slice(0, 10)}, ${size})`;
-  return { ...common, id: chatItemId(id), label };
+  return { ...common, id: chatItemId(id), label: `${project}${chatLabel(id, saved, size)}` };
 }
 
 /** Chats by project, the newest first; the typed prompts before them. */
@@ -339,13 +249,6 @@ async function stepFor(native: string, saved: Uint8Array): Promise<Step> {
   if (here === null) return 'write';
   if (here.byteLength >= saved.byteLength) return startsWith(here, saved) ? 'keep' : 'differs';
   return startsWith(saved, here) ? 'extends' : 'differs';
-}
-
-/** A file's own content out of its saved form; `null` when it is damaged. */
-async function unpacked(saved: Saved): Promise<Uint8Array | null> {
-  const packedBytes = Buffer.from(saved.data, 'base64url');
-  const content = await unzip(packedBytes, { maxOutputLength: MAX_CHAT_BYTES }).catch(() => null);
-  return content !== null && sha256(content) === saved.sha256 ? new Uint8Array(content) : null;
 }
 
 /** The lines of both, each once, in the order they were typed. */
