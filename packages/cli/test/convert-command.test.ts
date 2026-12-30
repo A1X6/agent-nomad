@@ -238,8 +238,11 @@ describe('convert', () => {
     const no = await one.convert({}, [(keys: readonly string[]) => keys, false]);
     expect(no).toContain('Nothing was saved.');
     const yes = await one.convert({}, [(keys: readonly string[]) => keys, true]);
-    expect(yes).toContain('Saved the OpenCode global setup');
-    expect(yes).toContain('Saved the OpenCode project "app"');
+    // The global setup first, as everywhere.
+    expect(yes.indexOf('Saved the OpenCode global setup')).toBeGreaterThan(-1);
+    expect(yes.indexOf('Saved the OpenCode project "app"')).toBeGreaterThan(
+      yes.indexOf('Saved the OpenCode global setup'),
+    );
   });
 
   it('a push from this PC does not silently replace the converted copy', async () => {

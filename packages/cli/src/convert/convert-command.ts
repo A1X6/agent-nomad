@@ -132,7 +132,10 @@ export function createConvertCommand(deps: ConvertDeps): Pick<CommandHandlers, '
     saved: readonly SavedSetup[],
     options: ConvertOptions,
   ): Promise<readonly SavedSetup[]> {
-    const mine = saved.filter((setup) => setup.agent === from.id);
+    // The global setup first, then projects by name, as `agentnomad list` shows them.
+    const mine = saved
+      .filter((setup) => setup.agent === from.id)
+      .sort((a, b) => (a.projectName ?? '').localeCompare(b.projectName ?? ''));
     const nothing = (what: string) =>
       new Error(
         `No saved ${from.displayName} ${what}. Run \`agentnomad list\` to see what is saved.`,
