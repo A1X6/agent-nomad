@@ -64,7 +64,13 @@ base_url = "${model.url}"
 env_key = "STAND_IN_KEY"
 wire_api = "responses"
 `;
-const RUN = ['exec', '--trust', '--dangerously-bypass-hook-trust'];
+const RUN = [
+  'exec',
+  '--trust',
+  // The project is a bare `.git` folder.
+  '--skip-git-repo-check',
+  '--dangerously-bypass-hook-trust',
+];
 const SKILL = (name: string) => `---\nname: ${name}\ndescription: d\n---\nx`;
 const hookScript = (mark: string) =>
   `import { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(mark)}, 'ran');\n`;
@@ -169,8 +175,8 @@ it.skipIf(!enabled)(
         'real-project-skill',
         'real-agent',
       ])
-        expect(loaded).toContain(part);
-      expect(existsSync(join(two.project, 'hook-ran.txt'))).toBe(true);
+        expect.soft(loaded).toContain(part);
+      expect.soft(existsSync(join(two.project, 'hook-ran.txt'))).toBe(true);
       ok(await codex(two, ...RUN, 'resume', id, 'go on'));
       expect(model.sent()).toContain('my first real words');
       ok(await codex(two, ...RUN, 'resume', 'Real chat', 'more'));
@@ -217,10 +223,10 @@ it.skipIf(!enabled)(
       expect(servers).toContain('"web"');
       const seen = await open(three, model);
       for (const part of ['claude-instructions', 'claude-rule', 'ship', 'claude-agent'])
-        expect(seen).toContain(part);
+        expect.soft(seen).toContain(part);
       // A command is a skill the model does not start by itself, so it is not told of it.
       expect(await read(at(three, '.codex/skills/save/SKILL.md'))).toContain('Save it');
-      expect(existsSync(join(three.project, 'converted-ran.txt'))).toBe(true);
+      expect.soft(existsSync(join(three.project, 'converted-ran.txt'))).toBe(true);
     } finally {
       await Promise.all([one, two, three].map((pc) => pc.remove()));
       await Promise.all([server.close(), model.close()]);
