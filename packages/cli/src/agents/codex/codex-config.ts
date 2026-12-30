@@ -49,9 +49,18 @@ const matches = (pattern: string, path: readonly string[]): boolean => {
 
 const { desktopApp } = DATA;
 
-/** What the ChatGPT desktop app put there for this PC: its servers, plugins and their sources. */
+const APP_PROGRAMS = desktopApp.programs.map((pattern) => new RegExp(pattern, 'i'));
+const isAppVariable = (name: string) =>
+  desktopApp.variables.some((start) => name.startsWith(start));
+
+/** What the ChatGPT desktop app put there for this PC: servers, plugins, programs, variables. */
 function isAppOwn(path: readonly string[], value: unknown): boolean {
-  const [table, name = ''] = path;
+  const [table, name = '', key = ''] = path;
+  if (table === 'notify') {
+    const [program = ''] = strings(value);
+    return APP_PROGRAMS.some((pattern) => pattern.test(program));
+  }
+  if (table === 'shell_environment_policy' && name === 'set') return isAppVariable(key);
   if (path.length !== 2 || !isJsonObject(value)) return false;
   if (table === 'marketplaces') return desktopApp.marketplaces.includes(name);
   if (table === 'plugins') {
@@ -62,15 +71,21 @@ function isAppOwn(path: readonly string[], value: unknown): boolean {
   return (
     table === 'mcp_servers' &&
     desktopApp.servers.includes(name) &&
-    Object.keys(objectIn(value['env'])).some((variable) =>
-      desktopApp.serverVariables.some((start) => variable.startsWith(start)),
-    )
+    Object.keys(objectIn(value['env'])).some(isAppVariable)
   );
 }
 
 /** A plugin source that is a folder on this PC. */
-export const isLocalMarketplace = (value: unknown): boolean =>
+const isLocalMarketplace = (value: unknown): boolean =>
   isJsonObject(value) && value['source_type'] === 'local';
+
+/** The user's own plugin sources that are folders, so no other PC has them. */
+export const localMarketplacesIn = (config: Settings): string[] =>
+  Object.entries(objectIn(config['marketplaces']))
+    .filter(
+      ([name, source]) => isLocalMarketplace(source) && !isAppOwn(['marketplaces', name], source),
+    )
+    .map(([name]) => name);
 
 /** Whether the setting at `path` belongs to this PC only. */
 const isLocal = (path: readonly string[], value: unknown): boolean =>

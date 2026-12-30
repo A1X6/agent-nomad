@@ -4,7 +4,7 @@ import { extensionOf, HOME_PREFIX } from '../shared/bundle-paths.ts';
 import { pathsOf } from '../shared/detector-system.ts';
 import { bundlePathInside } from '../shared/file-gathering.ts';
 import { nativeOf, placeOf, type PlaceContext, type PlaceRules } from '../shared/named-places.ts';
-import { configIn, isLocalMarketplace, programsOf, valuesAt } from './codex-config.ts';
+import { configIn, programsOf, valuesAt } from './codex-config.ts';
 import { CODEX_PATHS as DATA } from './codex-paths.data.ts';
 import { isRefused, isSetupPath } from './restore-rules.ts';
 
@@ -94,16 +94,6 @@ export function pointedToBy(
               required: true,
             });
           }
-        }
-      }
-      for (const [name, source] of Object.entries(
-        isJsonObject(config['marketplaces']) ? config['marketplaces'] : {},
-      )) {
-        if (isLocalMarketplace(source)) {
-          leftOut.set(
-            `plugin source ${name}`,
-            'it is a folder on this PC; add it on the other PC with `codex plugin marketplace add`',
-          );
         }
       }
     }

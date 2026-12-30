@@ -7,7 +7,13 @@ import { createFileGatherer, uniqueByPath, type FileGatherer } from '../shared/f
 import { nameHomePrograms } from '../shared/home-programs.ts';
 import { namedFolderFiles, type LeftOut, type PlaceContext } from '../shared/named-places.ts';
 import type { ProgramCli } from '../shared/program-cli.ts';
-import { configIn, isGlobalConfig, programsOf, withoutLocal } from './codex-config.ts';
+import {
+  configIn,
+  isGlobalConfig,
+  localMarketplacesIn,
+  programsOf,
+  withoutLocal,
+} from './codex-config.ts';
 import { CODEX_PATHS as DATA } from './codex-paths.data.ts';
 import { isNamed, pointedToBy } from './named-files.ts';
 import { isRefused, SKIPPED_NAMES } from './restore-rules.ts';
@@ -57,9 +63,17 @@ export function createCodexCollector(context: CollectorOptions): Collector {
 
   /** A settings file as it is saved; one Codex cannot read either is left out, and said. */
   function savedForm(file: CollectedFile, onSkipped: LeftOut): CollectedFile | null {
-    if (isGlobalConfig(file.path) && configIn(file) === null) {
+    if (!isGlobalConfig(file.path)) return file;
+    const config = configIn(file);
+    if (config === null) {
       onSkipped(file.path, 'it cannot be read as TOML; `codex doctor` says what is wrong in it');
       return null;
+    }
+    for (const name of localMarketplacesIn(config)) {
+      onSkipped(
+        `plugin source ${name}`,
+        'it is a folder on this PC; add it on the other PC with `codex plugin marketplace add`',
+      );
     }
     return withoutLocal(file);
   }
@@ -110,9 +124,8 @@ export function createCodexCollector(context: CollectorOptions): Collector {
       for (const [native, bundlePath] of places.folders) {
         read.push(...(await files.walk(native, bundlePath, leftOut, seen)));
       }
-      // What the settings name is found in all of them, the ones of this PC only included.
-      const elsewhere = await named(target, read, files, onSkipped);
       const saved = read.flatMap((file) => savedForm(file, onSkipped) ?? []);
+      const elsewhere = await named(target, saved, files, onSkipped);
       const all = uniqueByPath([...saved, ...elsewhere]);
       if (options.onSkipped) {
         const programs = all.flatMap((file) =>

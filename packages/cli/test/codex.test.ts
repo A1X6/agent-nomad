@@ -279,6 +279,7 @@ last_updated = "2026-12-30T00:00:00Z"
     expect(text).toContain('acme/plugins');
     // Turning one off is the user's own choice.
     expect(text).toContain('pdf@openai-primary-runtime');
+    expect(left).toHaveLength(1);
     expect(left.join()).toContain('plugin source mine: it is a folder on this PC');
   });
 
@@ -361,6 +362,17 @@ it('settings split into what is saved and what is this PC’s, and nothing is lo
     tui: { model_availability_nux: { a: 1 } },
     empty: {},
   };
+  // The desktop app's own program and variable, beside the user's.
+  const app = String.raw`C:\Program Files\WindowsApps\OpenAI.Codex_26.1\app\x.exe`;
+  const set = { NODE_REPL_X: '1', MINE: '2' };
+  expect(splitLocal({ notify: [app, 'turn-ended'], shell_environment_policy: { set } })).toEqual({
+    shared: { shell_environment_policy: { set: { MINE: '2' } } },
+    local: {
+      notify: [app, 'turn-ended'],
+      shell_environment_policy: { set: { NODE_REPL_X: '1' } },
+    },
+  });
+  expect(splitLocal({ notify: ['node', '~/n.mjs'] }).local).toEqual({});
   expect(splitLocal(config)).toEqual({
     shared: { model: 'a', hooks: { Stop: [] }, empty: {} },
     local: {

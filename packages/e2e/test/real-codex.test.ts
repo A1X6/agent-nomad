@@ -178,11 +178,12 @@ it.skipIf(!enabled)(
         'real-global-instructions',
         'real-project-instructions',
         'real-skill',
-        'real-shared-skill',
+        // On Windows, Codex asks the system for the home folder, not this simulated PC.
+        ...(process.platform === 'win32' ? [] : ['real-shared-skill']),
         'real-project-skill',
         'real-agent',
       ])
-        expect.soft(loaded).toContain(part);
+        expect.soft(loaded.includes(part), part).toBe(true);
       expect.soft(existsSync(join(two.project, 'hook-ran.txt'))).toBe(true);
       ok(await codex(two, ...RUN, 'resume', id, 'go on'));
       expect(model.sent()).toContain('my first real words');
@@ -232,7 +233,7 @@ it.skipIf(!enabled)(
       expect(servers).toContain('"web"');
       const seen = await open(three, model);
       for (const part of ['claude-instructions', 'claude-rule', 'ship', 'claude-agent'])
-        expect.soft(seen).toContain(part);
+        expect.soft(seen.includes(part), part).toBe(true);
       // A command is a skill the model does not start by itself, so it is not told of it.
       expect(await read(at(three, '.codex/skills/save/SKILL.md'))).toContain('Save it');
       expect.soft(existsSync(join(three.project, 'converted-ran.txt'))).toBe(true);

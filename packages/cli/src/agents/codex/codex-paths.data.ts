@@ -143,8 +143,14 @@ const RAW = {
   desktopApp: {
     marketplaces: ['openai-bundled', 'openai-bundled-alpha', 'openai-primary-runtime'],
     servers: ['node_repl', 'codex_app'],
-    /** A server of these names is the app's when it has a variable that starts like this. */
-    serverVariables: ['NODE_REPL_', 'CODEX_APP_'],
+    /** Its own variables, by how they start: a server above with one is the app's. */
+    variables: ['NODE_REPL_', 'CODEX_APP_'],
+    /** A program in one of its folders, which are different on every PC. */
+    programs: [
+      '[\\\\/]WindowsApps[\\\\/]OpenAI\\.',
+      '[\\\\/](Codex|ChatGPT)\\.app[\\\\/]',
+      '[\\\\/]cua_node[\\\\/]',
+    ],
   },
 
   /** Settings that name a file, with the only kinds of file taken from there. */
@@ -336,7 +342,12 @@ const PathsDataSchema = z.strictObject({
   sharedPlugins: z.string(),
   pluginLists: names,
   localSettings: names,
-  desktopApp: z.strictObject({ marketplaces: names, servers: names, serverVariables: names }),
+  desktopApp: z.strictObject({
+    marketplaces: names,
+    servers: names,
+    variables: names,
+    programs: z.array(z.string()),
+  }),
   fileSettings: z.array(
     z.strictObject({
       setting: z.string(),
