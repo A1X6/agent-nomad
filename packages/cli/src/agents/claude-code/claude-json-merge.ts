@@ -185,10 +185,14 @@ function projectPartItems(file: CollectedFile): string[] {
     : [];
   const approved = strings(saved['enabledMcpjsonServers']);
   const rejected = strings(saved['disabledMcpjsonServers']);
+  const off = strings(saved['disabledMcpServers']);
+  const on = strings(saved['enabledMcpServers']);
   return [
     ...(servers.length > 0 ? [`MCP servers ${names(servers)}`] : []),
     ...(approved.length > 0 ? [`.mcp.json servers approved: ${names(approved)}`] : []),
     ...(rejected.length > 0 ? [`.mcp.json servers rejected: ${names(rejected)}`] : []),
+    ...(off.length > 0 ? [`servers turned off: ${names(off)}`] : []),
+    ...(on.length > 0 ? [`built-in servers turned on: ${names(on)}`] : []),
   ];
 }
 
@@ -248,6 +252,10 @@ function mergeProjectEntry(before: Record<string, unknown>, incoming: Record<str
         ...Object.entries(servers),
       ]),
     );
+  }
+  for (const list of ['disabledMcpServers', 'enabledMcpServers']) {
+    const names = strings(incoming[list]);
+    if (names.length > 0) entry.set(list, [...new Set([...strings(entry.get(list)), ...names])]);
   }
   for (const [list, other] of CHOICE_LISTS) {
     const names = strings(incoming[list]);

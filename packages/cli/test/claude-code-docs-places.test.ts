@@ -78,8 +78,10 @@ describe('places the docs name', () => {
     const [one, two] = [pc('one'), pc('two')];
     const target = { kind: 'project', projectDir: one.project } as const;
     const wanted = [
+      '.claude/approvals.yaml',
       '.claude/approvals.yml',
       '.claude/classifiers/risk/def.yml',
+      '.claude/code-review/eval/set.json',
       '.claude/claude-security-guidance.local.md',
       '.claude/claude-security-guidance.md',
       '.claude/launch.json',

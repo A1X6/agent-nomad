@@ -88,6 +88,9 @@ describe('Claude Code to OpenCode', () => {
     expect(partly).toEqual([
       'git (command): left out: model',
       'cost (command): a plain $1 or $ARGUMENTS in its text counts as an argument there',
+      'deep (command): its !`commands` run there without asking, whatever your permissions say',
+      'git (command): the last of its $1, $2, … takes all that is left there',
+      'git (command): its !`commands` run there without asking, whatever your permissions say',
     ]);
   });
 
@@ -127,6 +130,7 @@ describe('Claude Code to OpenCode', () => {
     expect(partly).toEqual([
       'rev (agent): no tools like TodoWrite there',
       'rev (agent): left out: model',
+      'safe (agent): there it may not change files in any way',
     ]);
     expect(stays).toEqual([
       'plan (agent): OpenCode has an agent called plan of its own; give yours another name',
@@ -235,11 +239,13 @@ describe('Claude Code to OpenCode', () => {
     expect(permissions.map((rule) => Object.values(rule).join(' '))).toEqual([
       'shell git push * ask',
       'webfetch *://example.com ask',
-      'webfetch *://example.com/* ask',
-      'read .env deny',
-      'read */.env deny',
+      'webfetch *://example.com?* ask',
+      ...['read', 'edit'].flatMap((action) =>
+        ['.env', '.env/*', '*/.env', '*/.env/*'].map((path) => `${action} ${path} deny`),
+      ),
       'edit /etc/* deny',
       'read ~/.aws/* deny',
+      'edit ~/.aws/* deny',
       'gh_* * deny',
       'shell * deny',
     ]);
@@ -247,6 +253,8 @@ describe('Claude Code to OpenCode', () => {
       'permissions: set "deny Agent(model:opus)" yourself there',
       'permissions: left out: defaultMode',
       'permissions: its "allow" rules are not needed: OpenCode allows what no rule asks about or denies',
+      'permissions: OpenCode checks a file of the open project by its path inside it: a rule for a folder (~/x) does not count while that folder is the open one',
+      'permissions: searching (grep) and commands can still show what is in files it may not read',
     ]);
   });
 
@@ -433,7 +441,11 @@ describe('OpenCode to Claude Code', () => {
     );
     // Its only argument takes all that is typed in OpenCode.
     expect(text(files, 'commands/one.md')).toBe('Explain $ARGUMENTS well\n');
-    expect(partly).toEqual(['one (command): left out: model, agent plan']);
+    expect(partly).toEqual([
+      'one (command): in OpenCode its last $1, $2, … takes all that is left; there it is one word',
+      'one (command): left out: model, agent plan',
+      'team/cmp (command): in OpenCode its last $1, $2, … takes all that is left; there it is one word',
+    ]);
   });
 
   it('agents: a list of tools, tools taken away, and rules a list cannot say', () => {
@@ -476,6 +488,7 @@ describe('OpenCode to Claude Code', () => {
     expect(partly).toEqual([
       'less (agent): its permissions "ask shell git push *"',
       'less (agent): there it is a subagent, not a main one',
+      'old (agent): there it is a subagent, not a main one',
     ]);
     expect(stays).toEqual(["build (agent): it changes one of OpenCode's own agents"]);
   });
@@ -526,7 +539,8 @@ describe('OpenCode to Claude Code', () => {
     expect(json(plain.files, 'settings.json')).toEqual({
       permissions: {
         deny: [
-          'Read(**/*.env)',
+          // `*` goes through every folder of the disk in OpenCode.
+          'Read(//**/*.env)',
           'Edit(packages/docs/**/*.mdx)',
           'Edit(//etc/**)',
           'WebFetch(domain:x.example)',
@@ -545,7 +559,10 @@ describe('OpenCode to Claude Code', () => {
       collectedJson('opencode.json', { permission: { bash: { 'rm *': 'deny' }, edit: 'ask' } }),
     ]);
     expect(json(old.files, 'settings.json')).toEqual({
-      permissions: { ask: ['Edit', 'Write'], deny: ['Bash(rm *)'] },
+      permissions: {
+        ask: ['Edit', 'Write', 'NotebookEdit'],
+        deny: ['Bash(rm *)'],
+      },
     });
   });
 
@@ -585,7 +602,9 @@ describe('there and back', () => {
 
   it('gives the same setup again', () => {
     const back = toClaude(toOpencode(setup).files);
-    expect(back.partly).toEqual([]);
+    expect(back.partly).toEqual([
+      'fix (command): in OpenCode its last $1, $2, … takes all that is left; there it is one word',
+    ]);
     expect(back.stays).toEqual([]);
     for (const { path } of setup) {
       if (path.endsWith('.json')) expect(json(back.files, path)).toEqual(json(setup, path));

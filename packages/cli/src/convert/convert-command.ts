@@ -274,7 +274,8 @@ export function createConvertCommand(deps: ConvertDeps): Pick<CommandHandlers, '
           : entry,
     );
     const differing = listed.filter(
-      (entry) => entry.state === 'changed' && !(savedCopy !== null && onlyAdds(entry, savedCopy)),
+      (entry) =>
+        entry.state === 'changed' && !(savedCopy !== null && onlyAdds(to, entry, savedCopy)),
     );
     const replace = await chooseToReplace(differing, label, options);
     const kept = new Set(differing.map(({ item }) => item.id).filter((id) => !replace.has(id)));
@@ -321,7 +322,8 @@ export function createConvertCommand(deps: ConvertDeps): Pick<CommandHandlers, '
         : ['  Not converted:', ...noteLines(translation.stays)]),
     ];
     const nothingNew =
-      plan.files.length === 0 || (savedCopy !== null && sameFiles(plan.files, savedCopy.files));
+      plan.files.length === 0 ||
+      (savedCopy !== null && sameFiles(plan.files, savedCopy.files, savedCopy.orderCounts));
     if (nothingNew) {
       reporter.info(
         [

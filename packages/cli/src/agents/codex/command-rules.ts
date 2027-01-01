@@ -76,9 +76,10 @@ class RulesReader {
     return list;
   }
 
-  /** The arguments of the next `prefix_rule(…)`. */
-  call(): ReadonlyMap<string, Value> {
-    this.#expect('prefix_rule');
+  /** The next call (`prefix_rule(…)`): its name and its arguments. */
+  call(): { readonly name: string; readonly given: ReadonlyMap<string, Value> } {
+    const called = this.#next();
+    if ('text' in called) throw new Error('a text stands alone');
     this.#expect('(');
     const given = new Map<string, Value>();
     while (!this.#is(')')) {
@@ -91,8 +92,38 @@ class RulesReader {
         break;
       }
     }
-    return given;
+    return { name: called.sign, given };
   }
+}
+
+/**
+ * What the rules of a file allow without asking: commands outside the sandbox, and hosts
+ * (`network_rule`, which Codex writes when the user allows one; execpolicy at 0.180.0). `null`: the
+ * file is more than a plain list, so it cannot be told.
+ */
+export function allowedIn(source: string): string[] | null {
+  const tokens = tokensOf(source);
+  if (tokens === null) return null;
+  const allowed: string[] = [];
+  const shown = (value: Value | undefined): string =>
+    value === undefined || typeof value === 'string'
+      ? (value ?? '')
+      : `[${value.map(shown).join(', ')}]`;
+  try {
+    const reader = new RulesReader(tokens);
+    while (!reader.done) {
+      const { name, given } = reader.call();
+      if ((given.get('decision') ?? 'allow') !== 'allow') continue;
+      allowed.push(
+        name === 'network_rule'
+          ? `the host ${shown(given.get('host'))}`
+          : shown(given.get('pattern') ?? name),
+      );
+    }
+  } catch {
+    return null;
+  }
+  return allowed;
 }
 
 const EFFECTS: Readonly<Record<string, PortableRule['effect']>> = {
@@ -135,7 +166,12 @@ export function readRules(source: string): {
     if (tokens === null) throw new Error('unknown text');
     const reader = new RulesReader(tokens);
     while (!reader.done) {
-      const given = reader.call();
+      const { name, given } = reader.call();
+      if (name === 'network_rule') {
+        lost.push(`the rule for the host ${String(given.get('host'))}: only Codex has those`);
+        continue;
+      }
+      if (name !== 'prefix_rule') throw new Error(`${name} is no rule`);
       const pattern = given.get('pattern') ?? '';
       const decision = given.get('decision') ?? 'allow';
       const effect = typeof decision === 'string' ? EFFECTS[decision] : undefined;
@@ -144,6 +180,7 @@ export function readRules(source: string): {
         lost.push(`set the rule for ${JSON.stringify(pattern)} yourself there`);
         continue;
       }
+      if (given.has('justification')) lost.push('left out: why a rule is there (justification)');
       // A rule is for the start of a command, whatever comes after it.
       rules.push(...commands.map((on) => ({ effect, action: 'shell' as const, on: `${on} *` })));
     }

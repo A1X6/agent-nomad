@@ -4,6 +4,7 @@ import type {
   Collector,
   OptionalPart,
   RestorePlanContext,
+  ScopeTarget,
 } from '../adapter.ts';
 import { agentVersionNotice } from '../notices.ts';
 import { underFolder } from '../shared/bundle-paths.ts';
@@ -24,7 +25,9 @@ import {
 import { createClaudeCodeAfterRestore } from './after-restore.ts';
 import { sharedMemoryNote } from './auto-memory.ts';
 import { findGit } from '../shared/folder-files.ts';
+import { movedFolderNote } from '../shared/moved-folder.ts';
 import { CHATS_GROUP } from '../shared/saved-chats.ts';
+import { unreadableSettings } from './command-review.ts';
 import { chatsNote, collectChats, planChats, type ChatsInput } from './chats.ts';
 import { CLAUDE_CODE_CONTENTS } from './claude-code-contents.data.ts';
 import { claudeJsonProjectNote, isClaudeJsonPath } from './claude-json-merge.ts';
@@ -96,6 +99,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
   const baseDir = claudeConfigDir(system);
   const customConfigDir = (options.env['CLAUDE_CONFIG_DIR']?.trim() ?? '') !== '';
   const shared = { baseDir, homedir: options.homedir, platform: options.platform };
+  const folder = { ...shared, displayName: 'Claude Code', usual: '.claude' };
   const managedSystem =
     options.managedSystem ?? nodeManagedSettingsSystem(options.env, baseDir, options.platform);
   const managedSettings = () => detectManagedSettings(managedSystem);
@@ -131,19 +135,26 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
   const validator = async () => options.pluginValidator ?? (await findPluginValidator(system));
 
   /**
-   * The plugin folders in `skills/` that a global setup would add or change (T97), reviewed and
+   * The plugin folders in `skills/` that a setup would add or change (T97), a project's as well: Claude
+   * Code loads both by themselves. Reviewed and
    * asked about; the files of the declined ones are left out. A folder whose name differs only
    * in case is one folder, and a part that runs code is reviewed with the manifest and parts
    * this PC already has there (review 16 SEC-02).
    */
   async function reviewSkillsPlugins(
     files: readonly CollectedFile[],
+    target: ScopeTarget,
     gate: PluginGateContext,
   ): Promise<{ files: readonly CollectedFile[]; leftOut: readonly string[] }> {
     const path = pathsOf(options.platform);
     const toReview = [];
+    const [prefix, root] =
+      target.kind === 'global'
+        ? ['skills/', path.join(baseDir, 'skills')]
+        : ['.claude/skills/', path.join(target.projectDir, '.claude', 'skills')];
     for (const incoming of skillsFoldersToReview(files)) {
-      const dir = path.join(baseDir, 'skills', incoming.name);
+      if (!incoming.folder.startsWith(prefix)) continue;
+      const dir = path.join(root, incoming.name);
       const change = await pluginFolderChange(dir, incoming);
       const folder = change === null ? null : await withPartsHere(dir, incoming);
       if (change !== null && folder !== null) toReview.push({ folder, change });
@@ -321,7 +332,12 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
       pushNotes(files) {
         // Plugins in skills/ (T97), the project's part of ~/.claude.json (T109) and shared auto
         // memory (T110).
+        const unread = unreadableSettings(files);
         return [
+          unread.length === 0
+            ? null
+            : `Claude Code cannot read ${unread.join(', ')} (not valid JSON; comments are not allowed), so nothing in it works, permission rules included. It is saved as it is.`,
+          movedFolderNote(folder, files, 'push'),
           skillsPluginsNote(files),
           claudeJsonProjectNote(files),
           sharedMemoryNote(files),
@@ -361,15 +377,15 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
         }
       }
       const global = context.target.kind === 'global';
+      const moved = movedFolderNote(folder, context.files, 'pull');
+      if (moved !== null) context.reporter.warn(moved);
       // What a project setup adds to ~/.claude.json for this folder (T109).
       const claudeJsonNote = global ? null : claudeJsonProjectNote(context.files);
       if (claudeJsonNote !== null) context.reporter.info(claudeJsonNote);
       const withSaved = global
         ? await withAccountCopies(context)
         : { files: context.files, added: [], skills: [], chosen: [] };
-      const plugins = global
-        ? await reviewSkillsPlugins(withSaved.files, context)
-        : { files: context.files, leftOut: [] };
+      const plugins = await reviewSkillsPlugins(withSaved.files, context.target, context);
       // What the questions chose, for pull's summary (UX-01).
       const chosen: string[] = [...withSaved.chosen];
       if (plugins.leftOut.length > 0)
@@ -429,6 +445,7 @@ export function createClaudeCodeAdapter(options: ClaudeCodeAdapterOptions): Agen
             written: reports.flatMap((report) => report.written),
             skipped: reports.flatMap((report) => report.skipped),
             backups: reports.flatMap((report) => report.backups),
+            beside: reports.flatMap((report) => report.beside ?? []),
             warnings: reports.flatMap((report) => report.warnings),
           };
         },

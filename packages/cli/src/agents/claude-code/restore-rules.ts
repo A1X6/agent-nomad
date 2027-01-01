@@ -192,6 +192,7 @@ export function projectDestination(
   if (PROJECT_NEVER_SYNCED.some((entry) => underAnyCase(path, entry))) {
     return refused('never synced');
   }
+  if (isGeneratedInSkillsPlugin(path)) return refused('Claude Code generates it');
 
   const allowed =
     PROJECT_ROOT_FILES.includes(path) ||

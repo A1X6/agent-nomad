@@ -54,6 +54,8 @@ export type Destination =
   | { readonly kind: 'refused'; readonly reason: string };
 
 const refused = (reason: string): Destination => ({ kind: 'refused', reason });
+/** Also when the user said no to the settings that name it. */
+const NOT_NAMED = 'no setting that was restored uses it';
 
 /**
  * Where a bundle entry goes. `named`: whether the setup's own settings name the path; any other
@@ -74,8 +76,8 @@ export function destinationOf(
     const relative = path.slice(HOME_PREFIX.length);
     const problem = homePathProblem(relative);
     if (problem !== null) return refused(problem);
-    return part ? { kind: 'home', path: relative } : refused('no setting of this setup names it');
+    return part ? { kind: 'home', path: relative } : refused(NOT_NAMED);
   }
   if (underFolder(path, RESERVED_DIR, anyCase)) return refused('unknown agentnomad entry');
-  return part ? { kind: 'target', path } : refused('not part of an OpenCode setup');
+  return part ? { kind: 'target', path } : refused(NOT_NAMED);
 }

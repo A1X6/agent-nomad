@@ -6,8 +6,10 @@ import {
   type MutableReport,
 } from '../shared/file-writer.ts';
 import { isRedirectVariable, reviewRunnable } from './command-review.ts';
+import { readingsOf } from '../shared/moved-folder.ts';
 import type { PlaceContext } from '../shared/named-places.ts';
 import { isNamed, pointedToBy } from './named-files.ts';
+import { OPENCODE_PATHS } from './opencode-paths.data.ts';
 import { destinationOf } from './restore-rules.ts';
 
 /**
@@ -15,15 +17,16 @@ import { destinationOf } from './restore-rules.ts';
  * with the user's answer from pull's plan step.
  */
 export function createOpencodeRestorer(options: PlaceContext & FileWriterOptions): Restorer {
-  const writer = createFileWriter(options);
+  const writer = createFileWriter({ ...options, whole: OPENCODE_PATHS.wholeSettings });
 
   /** Where each of `files` goes, given what their own settings name. */
   const destinations = (target: ScopeTarget, files: readonly CollectedFile[]) => {
-    const named = isNamed(
-      pointedToBy(target, files, options),
-      files.map((file) => file.path),
+    const all = files.map((file) => file.path);
+    const named = readingsOf(options, '.config/opencode').map((context) =>
+      isNamed(pointedToBy(target, files, context), all),
     );
-    return (path: string) => destinationOf(target.kind, path, named);
+    return (path: string) =>
+      destinationOf(target.kind, path, (each) => named.some((isPart) => isPart(each)));
   };
 
   return {
@@ -62,6 +65,17 @@ export function createOpencodeRestorer(options: PlaceContext & FileWriterOptions
         const native = writer.resolver.toNativePath(folder, place.path);
         await writer.writeEntry(file, native, ask, report);
       });
+      // Of two settings files in one folder, OpenCode reads the one with comments last.
+      for (const path of report.written.filter((each) => /(^|\/)opencode\.jsonc?$/.test(each))) {
+        const other = path.endsWith('c') ? path.slice(0, -1) : `${path}c`;
+        const folder = target.kind === 'global' ? options.baseDir : target.projectDir;
+        if (files.some((file) => file.path === other)) continue;
+        if ((await writer.readExisting(writer.resolver.toNativePath(folder, other))) === null)
+          continue;
+        report.warnings.push(
+          `This folder has ${path} and ${other} now. OpenCode uses both, and where they differ ${path.endsWith('c') ? path : other} counts.`,
+        );
+      }
       return report;
     },
   };

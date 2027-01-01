@@ -82,9 +82,23 @@ function assertValidHome(environment: PathEnvironment): void {
     throw new PathError(`Home folder must be an absolute path below the root: "${homeDir}"`);
 }
 
+/**
+ * A permission rule starts a path from the disk with one more slash (`Read(//home/a/keys/**)`), and
+ * one from the home folder with `~`, which is the same folder on every PC.
+ */
+const inRules = (text: string, home: string, flags: string): string =>
+  text.replace(new RegExp(`(?<=\\w\\()/${escapeRegExp(home)}(?=/)`, flags), '~');
+
 /** Replaces the home folder in text, in each way it can be written, with `{{HOME}}/...`. */
-function windowsToPortable(text: string, homeDir: string): string {
+function windowsToPortable(written: string, homeDir: string): string {
   const segments = homeDir.split(/[\\/]+/).filter((segment) => segment !== '');
+  // As Git Bash and permission rules write it: `/c/Users/a`.
+  const [drive = '', ...folders] = segments;
+  const unix = `/${[drive.replace(':', ''), ...folders].join('/')}`;
+  const text = inRules(written, unix, 'gi').replace(
+    new RegExp(`(?<![/\\\\:]|${NAME_CHARACTER})${escapeRegExp(unix)}(?!${NAME_CHARACTER})`, 'gi'),
+    HOME_PLACEHOLDER,
+  );
   // JSON-escaped backslashes first, then forward slashes, then plain backslashes.
   const separators = ['\\\\\\\\', '/', '\\\\'];
   return separators.reduce((current, separator) => {
@@ -103,10 +117,11 @@ function windowsToPortable(text: string, homeDir: string): string {
 
 function posixToPortable(text: string, homeDir: string): string {
   const pattern = new RegExp(
-    `(?<!${NAME_CHARACTER}|/)${escapeRegExp(homeDir)}(?!${NAME_CHARACTER})`,
+    // After a slash it is part of a longer path, but for the third one of `file:///home/…`.
+    `(?<!${NAME_CHARACTER}|(?<!file:/)/)${escapeRegExp(homeDir)}(?!${NAME_CHARACTER})`,
     'g',
   );
-  return text.replace(pattern, HOME_PLACEHOLDER);
+  return inRules(text, homeDir, 'g').replace(pattern, HOME_PLACEHOLDER);
 }
 
 /**
@@ -170,7 +185,9 @@ export function createPathResolver(environment: PathEnvironment): PathResolver {
     fromPortableText(text, options = {}) {
       const backslashes = windows && options.backslashes === true;
       const pattern = new RegExp(`${PLACEHOLDER_FORMS.source}((?:/${TEXT_SEGMENT})*)`, 'g');
-      return text.replace(pattern, (_match, slashes: string, rest: string) => {
+      // A `file:` address has three slashes before `C:/`, two before `/home`.
+      const addressed = text.replace(/(\bfile:\/\/)\/?(?=\{\{HOME\}\})/gi, windows ? '$1/' : '$1');
+      return addressed.replace(pattern, (_match, slashes: string, rest: string) => {
         if (slashes !== '') return `{{HOME${slashes.slice(1)}}}${rest}`;
         return backslashes ? homeDir + rest.replace(/\//g, '\\') : portableHome + rest;
       });

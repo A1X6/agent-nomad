@@ -39,9 +39,14 @@ export interface PortableRule {
   readonly on: string | null;
 }
 
-/** Which tools a subagent has: only these, or all without these; missing: all. */
+/** Which tools a subagent has: only these (but not `except`), or all without these; missing: all. */
 export type ToolAccess =
-  | { readonly kind: 'only'; readonly actions: readonly Action[] }
+  | {
+      readonly kind: 'only';
+      readonly actions: readonly Action[];
+      /** Single tools of a server that is among them. */
+      readonly except?: readonly Action[];
+    }
   | { readonly kind: 'without'; readonly actions: readonly Action[] };
 
 /** A file of a skill, by path from its folder. */
@@ -63,6 +68,8 @@ export interface PortableHook {
   /** In seconds. */
   readonly timeout?: number;
   readonly message?: string;
+  /** The agent goes on while it runs. */
+  readonly background?: true;
 }
 
 export type PortablePart =
@@ -119,6 +126,8 @@ export type PortablePart =
             };
           };
     }
+  /** Git-ignored files a new worktree gets a copy of, one `.gitignore` pattern a line. */
+  | { readonly kind: 'worktree-files'; readonly text: string }
   | { readonly kind: 'permissions'; readonly rules: readonly PortableRule[] }
   | {
       readonly kind: 'hooks';
@@ -130,7 +139,12 @@ export type PortablePart =
 /** What one thing of a setup became. */
 export type Reading =
   /** `lost`: what of it has no place in the shared form, each in a few plain words. */
-  | { readonly parts: readonly PortablePart[]; readonly lost: readonly string[] }
+  | {
+      readonly parts: readonly PortablePart[];
+      readonly lost: readonly string[];
+      /** What its own files forbid or ask about that is not in `parts`: the setup's rules, repeated. */
+      readonly limits?: readonly string[];
+    }
   /** Nothing of it can be shared, and why. */
   | { readonly reason: string };
 
@@ -167,4 +181,6 @@ export interface SetupTranslator {
     scope: ScopeTarget['kind'],
     saved: readonly CollectedFile[],
   ): Written;
+  /** Whether `now` is `saved` with more in it that it forbids or asks about, and nothing else. */
+  onlyStricter?(now: CollectedFile, saved: CollectedFile): boolean;
 }

@@ -16,7 +16,7 @@ const EVENTS: Readonly<Record<string, 'tool' | 'any' | readonly string[] | null>
   PostToolUse: 'tool',
   PreCompact: ['manual', 'auto'],
   PostCompact: ['manual', 'auto'],
-  SessionStart: ['startup', 'resume', 'clear', 'compact'],
+  SessionStart: ['startup', 'resume', 'clear', 'compact', 'fork'],
   SessionEnd: [],
   UserPromptSubmit: null,
   SubagentStart: 'any',
@@ -27,6 +27,16 @@ const EVENTS: Readonly<Record<string, 'tool' | 'any' | readonly string[] | null>
 /** Tool names a matcher may use in both; Codex's own name for a change of files is both of these. */
 const SHARED_TOOLS: ReadonlySet<string> = new Set(['Bash', 'Edit', 'Write']);
 const FILE_CHANGE = 'apply_patch';
+const POWERSHELL = 'PowerShell';
+
+/** A matcher as Claude Code needs it: one for `Bash` alone never sees what PowerShell runs. */
+export const withPowerShell = (matcher: string | null): string | null =>
+  matcher === null
+    ? null
+    : matcher
+        .split('|')
+        .flatMap((name) => (name === 'Bash' ? [name, POWERSHELL] : [name]))
+        .join('|');
 
 /** Fields of a command hook that mean the same in both, or only change how it looks. */
 const FIELDS: ReadonlySet<string> = new Set([
@@ -34,31 +44,55 @@ const FIELDS: ReadonlySet<string> = new Set([
   'command',
   'timeout',
   'statusMessage',
+  'async',
   'commandWindows',
   'command_windows',
   'additionalContextLimit',
 ]);
 
+/**
+ * The tools of an MCP server a matcher names, so that both read it the same: a plain name is that one
+ * tool, anything else a pattern. `^mcp__db__` without its `^` would be a plain name that matches
+ * nothing. `hyphens`: whether a name with a hyphen is a pattern where it comes from.
+ */
+function serverTools(written: string, hyphens: boolean): string {
+  const name = written.replace(/^\^|\$$/g, '');
+  const isPattern = /[^\w-]/.test(name) || (hyphens && name.includes('-'));
+  const isOpen = (written.startsWith('^') || isPattern) && !written.endsWith('$');
+  return isOpen && !name.endsWith('*') ? `${name}.*` : name;
+}
+
 /** A matcher both understand, and the names in it that only one has; `null`: none is left. */
 function sharedMatcher(
   event: string,
   matcher: string,
+  hyphens: boolean,
 ): { readonly matcher: string | null; readonly dropped: readonly string[] } | null {
   const known = EVENTS[event];
-  if (matcher === '' || matcher === '*' || known === null || known === undefined) {
+  if (['', '*', '.*'].includes(matcher) || known === null || known === undefined) {
     return { matcher: null, dropped: [] };
   }
-  const names = matcher.split('|').map((name) => name.trim().replace(/^\^|\$$/g, ''));
+  // Claude Code takes a comma between names as well.
+  const names = matcher.split(hyphens ? '|' : /[|,]/).map((name) => {
+    const written = name.trim();
+    return /^\^?mcp__/.test(written)
+      ? serverTools(written, hyphens)
+      : written.replace(/^\^|\$$/g, '');
+  });
   // Anything but a list of names (`(a|b)c`) is not taken apart.
   if (names.some((name) => !/^[\w.*-]+$/.test(name))) return null;
   const kept = names.flatMap((name) => {
     if (known === 'any') return [name];
     if (known !== 'tool') return known.includes(name) ? [name] : [];
     if (name === FILE_CHANGE) return ['Edit', 'Write'];
+    // Claude Code's other shell; Codex has one name for all.
+    if (name === POWERSHELL) return ['Bash'];
     return SHARED_TOOLS.has(name) || name.startsWith('mcp__') ? [name] : [];
   });
   if (kept.length === 0) return null;
-  const dropped = names.filter((name) => !kept.includes(name) && name !== FILE_CHANGE);
+  const dropped = names.filter(
+    (name) => !kept.includes(name) && name !== FILE_CHANGE && name !== POWERSHELL,
+  );
   return { matcher: [...new Set(kept)].join('|'), dropped };
 }
 
@@ -66,8 +100,12 @@ function sharedMatcher(
 export interface HookFolder {
   /** Finds it at the start of a path, up to and with its `hooks/` when that is there. */
   readonly pattern: RegExp;
+  /** The folder's name anywhere: what `pattern` did not find is named. */
+  readonly name: RegExp;
   /** Variables only this agent sets; a command that still has one works nowhere else. */
   readonly ownVariables: RegExp;
+  /** Whether a matcher with a hyphen in it is a pattern for this agent, not a plain name. */
+  readonly hyphenIsPattern?: boolean;
 }
 
 const FILE_CHANGES =
@@ -93,7 +131,7 @@ export function readHooks(
         continue;
       }
       const written = typeof group['matcher'] === 'string' ? group['matcher'] : '';
-      const matched = sharedMatcher(event, written);
+      const matched = sharedMatcher(event, written, folder.hyphenIsPattern === true);
       if (matched === null || Object.keys(group).some((k) => k !== 'matcher' && k !== 'hooks')) {
         leave(`"${written}" matches nothing there`);
         continue;
@@ -119,13 +157,21 @@ export function readHooks(
           leave('its command uses a variable only this agent sets');
           continue;
         }
-        const { timeout, statusMessage } = handler;
+        if (pieces.some((piece) => typeof piece === 'string' && folder.name.test(piece))) {
+          lost.add(`the path in the command of a ${event} hook stays as it is; change it there`);
+        }
+        const { timeout, statusMessage, async: background } = handler;
+        const only = ['commandWindows', 'command_windows', 'additionalContextLimit'].filter(
+          (key) => handler[key] !== undefined,
+        );
+        if (only.length > 0) lost.add(`a ${event} hook loses its ${only.join(', ')}`);
         hooks.push({
           event,
           matcher: matched.matcher,
           command: pieces,
           ...(typeof timeout === 'number' && { timeout }),
           ...(typeof statusMessage === 'string' && { message: statusMessage }),
+          ...(background === true && { background }),
         });
         if (matched.dropped.length > 0) {
           lost.add(`a ${event} hook does not see ${matched.dropped.join(', ')} there`);
@@ -138,6 +184,15 @@ export function readHooks(
   return { hooks, lost: [...lost] };
 }
 
+/** Scripts that read variables only their own agent sets, as what is said of them. */
+export const ownVariablesIn = (
+  scripts: readonly Pick<CollectedFile, 'path' | 'content'>[],
+  variables: RegExp,
+): string[] =>
+  scripts
+    .filter((file) => variables.test(new TextDecoder().decode(file.content)))
+    .map((file) => `${file.path} uses variables only this agent sets; change it there`);
+
 /** A command with the agent's own folder where the scripts are. */
 export const commandText = (
   command: HookCommand,
@@ -145,12 +200,23 @@ export const commandText = (
 ): string =>
   command.map((piece) => (typeof piece === 'string' ? piece : scripts(piece.scripts))).join('');
 
-/** `saved`, a table of hooks, with each of `hooks` it does not have yet. */
+/** What a hook does, however its path is quoted and however long it may take. */
+const hookId = ({ event, matcher, command }: PortableHook): string =>
+  canonicalJson({
+    event,
+    matcher,
+    command: commandText(command, () => '\u0000').replaceAll('"', ''),
+  });
+
+/** `saved`, a table of hooks (its own folder as `folder` says), with each of `hooks` it does not have. */
 export function addHooks(
   saved: unknown,
   hooks: readonly PortableHook[],
+  folder: HookFolder,
   handlerOf: (hook: PortableHook) => Record<string, unknown>,
 ): Record<string, unknown> {
+  const idsIn = (hooksTable: unknown) => readHooks(hooksTable, folder).hooks.map(hookId);
+  const known = new Set(idsIn(saved));
   const table = new Map<string, unknown[]>(
     Object.entries(isJsonObject(saved) ? saved : {}).map(([event, groups]) => [
       event,
@@ -166,13 +232,18 @@ export function addHooks(
           ...handlerOf(hook),
           ...(hook.timeout !== undefined && { timeout: hook.timeout }),
           ...(hook.message !== undefined && { statusMessage: hook.message }),
+          ...(hook.background === true && { async: true }),
         },
       ],
     };
     const groups = table.get(hook.event) ?? [];
-    const id = canonicalJson(group);
-    if (!groups.some((each) => canonicalJson(each) === id)) groups.push(group);
-    table.set(hook.event, groups);
+    // As this agent reads it back: its folder may be written in the command in another way.
+    const [id = canonicalJson(group)] = idsIn({ [hook.event]: [group] });
+    if (known.has(id) || groups.some((each) => canonicalJson(each) === canonicalJson(group))) {
+      continue;
+    }
+    known.add(id);
+    table.set(hook.event, [...groups, group]);
   }
   return Object.fromEntries(table);
 }

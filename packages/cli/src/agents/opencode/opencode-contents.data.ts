@@ -16,6 +16,7 @@ export const OPENCODE_CONTENTS: AgentContents = {
     'plugins/',
     'tools/',
     'themes/',
+    'package.json (what your own plugins need)',
     'skills shared by several agents (~/.agents/skills/)',
   ],
   globalAlso: [
@@ -41,5 +42,11 @@ export const OPENCODE_CONTENTS: AgentContents = {
     flag: '--only chats/<id>',
     help: 'past chats of a project, each one you pick ("Let me choose") or name; never with --yes',
   },
-  projectNever: ['your code', '.env', '.git', 'node_modules'],
+  projectNever: [
+    'your code',
+    '.env',
+    '.git',
+    'node_modules',
+    'setup in its subfolders (it goes with your code)',
+  ],
 };

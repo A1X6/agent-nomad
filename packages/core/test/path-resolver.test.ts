@@ -16,6 +16,24 @@ const onLinux = createPathResolver(linux);
 const onMac = createPathResolver(mac);
 const onWin = createPathResolver(win);
 
+describe('a file: address', () => {
+  const linux = createPathResolver({ os: 'linux', homeDir: '/home/me' });
+  const windows = createPathResolver({ os: 'win32', homeDir: 'C:\\Users\\you' });
+
+  it('goes from any OS to any other, with the slashes each one needs', () => {
+    const saved = linux.toPortableText('"file:///home/me/plug"');
+    expect(windows.fromPortableText(saved)).toBe('"file:///C:/Users/you/plug"');
+    expect(linux.fromPortableText(saved)).toBe('"file:///home/me/plug"');
+    const fromWindows = windows.toPortableText('"file:///C:/Users/you/plug"');
+    expect(linux.fromPortableText(fromWindows)).toBe('"file:///home/me/plug"');
+    expect(windows.fromPortableText(fromWindows)).toBe('"file:///C:/Users/you/plug"');
+  });
+
+  it('a longer path that only ends like the home folder stays', () => {
+    expect(linux.toPortableText('/mnt/home/me/x //home/me')).toBe('/mnt/home/me/x //home/me');
+  });
+});
+
 describe('toNativePath: bundle path to a real path on each OS', () => {
   it.each([
     [onLinux, '/home/ahmed/.claude', '/home/ahmed/.claude/skills/review/SKILL.md'],
@@ -288,4 +306,18 @@ describe('windowsNameProblem: names Windows cannot write safely (T38)', () => {
       expect(windowsNameProblem(path)).toBeNull();
     },
   );
+});
+
+describe('the home folder in a permission rule, and as Git Bash writes it', () => {
+  it.each([
+    [onMac, 'Read(//Users/ahmed/keys/**)', 'Read(~/keys/**)'],
+    [onLinux, 'Edit(//home/ahmed/x)', 'Edit(~/x)'],
+    [onLinux, 'Edit(//home/ahmed2/x)', 'Edit(//home/ahmed2/x)'],
+    [onLinux, 'see //home/ahmed/x', 'see //home/ahmed/x'],
+    [onWin, 'Read(//c/Users/ahmed/keys/**)', 'Read(~/keys/**)'],
+    [onWin, 'bash /c/Users/ahmed/.claude/a.sh', 'bash {{HOME}}/.claude/a.sh'],
+    [onWin, '/mnt/c/Users/ahmed/a', '/mnt/c/Users/ahmed/a'],
+  ])('%#: %s', (resolver, text, expected) => {
+    expect(resolver.toPortableText(text)).toBe(expected);
+  });
 });

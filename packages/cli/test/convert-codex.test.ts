@@ -1,65 +1,22 @@
-import { settingsFormatOf } from '@agentnomad/core';
 import { describe, expect, it } from 'vitest';
 
 import { collected, collectedJson, paths, text } from './fakes.ts';
 import {
-  createClaudeCodeAdapter,
-  createCodexAdapter,
-  createOpencodeAdapter,
-  isConvertible,
-  splitSetup,
-  translateSetup,
-  type AgentAdapter,
-  type CollectedFile,
-  type Convertible,
-} from '../src/index.ts';
+  CLAUDE,
+  OPENCODE,
+  CODEX,
+  convert,
+  toCodex,
+  fromCodex,
+  json,
+  toml,
+} from './convert-setups.ts';
 
 /*
  * Codex setups from and to the other agents: what comes along, in the other's own words, and what
  * is named because it cannot. The rules are from the agents' docs (Codex 0.180.0, Claude Code
  * 2.1.358, OpenCode 2.7.0).
  */
-
-const here = { env: {}, homedir: process.cwd(), platform: process.platform };
-const convertible = (adapter: AgentAdapter): Convertible => {
-  if (!isConvertible(adapter)) throw new Error(`${adapter.id} has no translator`);
-  return adapter;
-};
-const CLAUDE = convertible(createClaudeCodeAdapter(here));
-const OPENCODE = convertible(createOpencodeAdapter(here));
-const CODEX = convertible(createCodexAdapter(here));
-
-interface Options {
-  readonly from?: Convertible;
-  readonly to?: Convertible;
-  readonly scope?: 'global' | 'project';
-  readonly saved?: readonly CollectedFile[];
-}
-
-function convert(files: readonly CollectedFile[], { from, to, scope, saved = [] }: Options) {
-  const [source, target] = [from ?? CLAUDE, to ?? CODEX];
-  const result = translateSetup({
-    from: source,
-    to: target,
-    scope: scope ?? 'global',
-    source: splitSetup(source.items, files),
-    wanted: () => true,
-    saved,
-  });
-  const say = (notes: typeof result.partly) => notes.map((note) => `${note.label}: ${note.reason}`);
-  return {
-    files: result.files,
-    partly: say(result.partly).join('\n'),
-    stays: say(result.stays).join('\n'),
-  };
-}
-const toCodex = (files: readonly CollectedFile[], options: Options = {}) => convert(files, options);
-const fromCodex = (files: readonly CollectedFile[], options: Options = {}) =>
-  convert(files, { from: CODEX, to: CLAUDE, ...options });
-const json = (files: readonly CollectedFile[], path: string): unknown =>
-  JSON.parse(text(files, path));
-const toml = (files: readonly CollectedFile[], path: string) =>
-  settingsFormatOf(path).parse(text(files, path));
 
 describe('to Codex', () => {
   it('instructions, rules and imports become one AGENTS.md', () => {
@@ -238,8 +195,24 @@ describe('to Codex', () => {
       },
     });
     expect(partly).toContain('"allow" rules are left out');
-    expect(partly).toContain('set "deny shell curl * | sh" yourself');
-    expect(partly).toContain('set "deny read **/.env" yourself');
+    expect(partly).toContain(
+      'Codex has no rule like "deny shell curl * | sh", so it does not hold',
+    );
+    expect(partly).toContain('Codex has no rule like "deny read **/.env", so it does not hold');
+  });
+
+  it('the files a new worktree gets are in the same place in both, and named for OpenCode', () => {
+    const list = [collected('.worktreeinclude', '.env\n')];
+    const project = { scope: 'project' } as const;
+    const there = toCodex(list, project);
+    expect(text(there.files, '.worktreeinclude')).toBe('.env\n');
+    expect([there.partly, there.stays]).toEqual(['', '']);
+    expect(text(fromCodex(list, project).files, '.worktreeinclude')).toBe('.env\n');
+    for (const from of [CLAUDE, CODEX]) {
+      const { files, stays } = convert(list, { from, to: OPENCODE, ...project });
+      expect(files).toEqual([]);
+      expect(stays).toContain('OpenCode has no list of files for a new worktree');
+    }
   });
 
   it('hooks come along with their scripts, and what would not work the same is said', () => {
@@ -271,7 +244,9 @@ describe('to Codex', () => {
       }),
       collected('hooks/guard.py', 'g'),
       collected('check.sh', 'c'),
+      collected('line.sh', 'only the status line runs it'),
     ]);
+    expect(paths(files)).not.toContain('hooks/line.sh');
     expect(json(files, 'hooks.json')).toEqual({
       hooks: {
         PreToolUse: [
@@ -479,8 +454,9 @@ prefix_rule(pattern=["echo", "a b"], decision="forbidden")
     expect(json(claude.files, 'settings.json')).toEqual({
       permissions: {
         allow: ['Bash(git status *)'],
-        ask: ['Bash(gh pr view *)', 'Bash(gh issue view *)', 'Bash'],
-        deny: ['Bash(rm *)', 'Edit', 'Write', 'WebSearch'],
+        ask: ['Bash(gh pr view *)', 'Bash(gh issue view *)', 'Bash', 'PowerShell'],
+        // No rule for PowerShell: a denial for Bash turns that tool off.
+        deny: ['Bash(rm *)', 'Edit', 'Write', 'NotebookEdit', 'WebSearch'],
       },
     });
     expect(claude.partly).toContain('set the rule for ["echo","a b"] yourself there');

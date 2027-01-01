@@ -54,6 +54,7 @@ export { OPENCODE_PATHS } from './agents/opencode/opencode-paths.data.ts';
 export { createOpencodeAdapter } from './agents/opencode/opencode-adapter.ts';
 export { OPENCODE_ITEMS } from './agents/opencode/setup-items.ts';
 export * from './agents/shared/bundle-paths.ts';
+export * from './agents/shared/command-words.ts';
 export * from './agents/shared/detector-system.ts';
 export * from './agents/shared/file-gathering.ts';
 export * from './agents/shared/file-writer.ts';

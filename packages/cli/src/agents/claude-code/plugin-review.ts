@@ -1,3 +1,5 @@
+import { commandHookLines, runnableInMarkdown } from './runnable-markdown.ts';
+import { underFolder } from '../shared/bundle-paths.ts';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -5,17 +7,16 @@ import { dirname, join } from 'node:path';
 import { sameBytes } from '@agentnomad/contracts';
 import * as z from 'zod';
 
-import { isJsonObject, parseJsonWith, valueOrNull } from '../../system/json.ts';
+import { isJsonObject, parseJsonWith, valueOrNull, strings } from '../../system/json.ts';
 import { printable, printableLine } from '../../ui/printable.ts';
 import type { Prompter, Reporter } from '../../ui/prompter.ts';
 import type { CollectedFile } from '../adapter.ts';
 import type { ExecutableLookupSystem } from '../shared/detector-system.ts';
 import { createProgramCli, type ProgramCli } from '../shared/program-cli.ts';
-import { describeServer } from './command-review.ts';
 import { foldedName } from '../shared/bundle-paths.ts';
 import { findClaudeExecutable } from './detector.ts';
 import { riskOfCall, riskOfHook } from './reviewed-settings.ts';
-import { commandText, hookItems } from './settings-commands.ts';
+import { describeServer } from './settings-commands.ts';
 import {
   hasManifest,
   isRunsCodePath,
@@ -41,7 +42,15 @@ export interface PluginFolderToReview {
   readonly folder: string;
   /** Its files, with paths from the plugin folder (`.claude-plugin/plugin.json`, …). */
   readonly files: readonly CollectedFile[];
+  /** What its marketplace's catalog says of it, which counts as a manifest too. */
+  readonly manifest?: Readonly<Record<string, unknown>> | undefined;
 }
+
+/** Whether a manifest itself declares something that runs. */
+export const declaresCode = (manifest: Readonly<Record<string, unknown>> | undefined): boolean =>
+  manifest !== undefined &&
+  (RUNS_CODE.manifestKeys.some((key) => manifest[key] !== undefined) ||
+    (isJsonObject(manifest['experimental']) && manifest['experimental']['monitors'] !== undefined));
 
 /** What `claude plugin validate` said about a folder, or why it could not be asked. */
 type PluginValidation =
@@ -395,6 +404,26 @@ function startsOf(files: readonly CollectedFile[], manifest: Record<string, unkn
       }
     }
   }
+  // A plugin's skills and commands may do all that others may; its agents' hooks are not read.
+  const named = ['skills', 'commands'].flatMap((key) => {
+    const value = manifest?.[key];
+    return (typeof value === 'string' ? [value] : strings(value)).flatMap(
+      (path) => insideFolder(path.split('/')) ?? [],
+    );
+  });
+  for (const file of files) {
+    const isText =
+      /(^|\/)((skills|commands)\/.*\.md|skill\.md)$/i.test(file.path) ||
+      (/\.md$/i.test(file.path) &&
+        named.some(
+          (path) =>
+            path === '' ||
+            samePluginPath(file.path, path) ||
+            underFolder(file.path, path, { ignoreCase: true }),
+        ));
+    const found = isText ? runnableInMarkdown(new TextDecoder().decode(file.content)) : [];
+    if (found.length > 0) lines.push(`${file.path}: ${found.join(', ')}`);
+  }
   // On the PATH of Claude's Bash commands, so a `git` there runs in place of the real one.
   const programs = files.filter((file) => /^bin\/[^/]+$/.test(foldedName(file.path)));
   if (programs.length > 0) {
@@ -424,22 +453,6 @@ function commandHooksOf(
   });
 }
 
-/** The command and HTTP hooks of a `hooks` block, as the review shows them. */
-function commandHookLines(hooks: unknown): string[] {
-  return hookItems(hooks).flatMap((item) => {
-    if (!('hook' in item)) {
-      return [item.event === null ? 'hooks (unreadable)' : `hook ${item.event} (unreadable)`];
-    }
-    const { event, hook } = item;
-    if (hook.command !== undefined)
-      return [`hook ${event}: ${commandText(hook.command, hook.args)}`];
-    if (hook.type === 'http' && hook.url !== undefined) {
-      return [`hook ${event} (sends data to): ${hook.url}`];
-    }
-    return [];
-  });
-}
-
 /**
  * Reviews one plugin folder: validate's report, its modules and its command hooks. Every
  * manifest in the folder is read, in any case (review 16 SEC-01), and a case variant of a part
@@ -451,9 +464,16 @@ export async function reviewPluginFolder(
 ): Promise<PluginReview> {
   const validation = await validator.validate(folder);
   const modules = validation.kind === 'checked' ? modulesOf(validation.notes) : [];
-  const manifests = jsonsAt(folder.files, PLUGIN_MANIFEST).flatMap((part) =>
-    isJsonObject(part.value) ? [part.value] : [],
-  );
+  const manifests = [
+    ...jsonsAt(folder.files, PLUGIN_MANIFEST).map((part) => part.value),
+    ...(folder.manifest === undefined ? [] : [folder.manifest]),
+  ].flatMap((manifest) => {
+    if (!isJsonObject(manifest)) return [];
+    // Where a manifest declares monitors now; the top-level key still loads (2.1.358).
+    const { experimental } = manifest;
+    const monitors = isJsonObject(experimental) ? experimental['monitors'] : undefined;
+    return monitors === undefined ? [manifest] : [manifest, { monitors }];
+  });
   const each = manifests.length === 0 ? [null] : manifests;
   // A file beside two manifests is read for each: shown once.
   const commandHooks = [

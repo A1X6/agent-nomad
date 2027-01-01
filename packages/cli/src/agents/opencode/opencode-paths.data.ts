@@ -31,8 +31,11 @@ const FOLDERS = [
   'themes',
 ];
 
-/** What OpenCode or npm writes next to local plugins, and installs again by itself. */
-const PACKAGE_STATE = ['.gitignore', 'package.json', 'package-lock.json', 'bun.lock', 'bun.lockb'];
+/**
+ * What npm writes next to local plugins. Their `package.json` is the user's own: OpenCode 2.7.0
+ * neither writes nor installs it.
+ */
+const PACKAGE_STATE = ['.gitignore', 'package-lock.json', 'bun.lock', 'bun.lockb'];
 
 const RAW = {
   /** Bumped when the meaning of an entry changes. */
@@ -43,7 +46,7 @@ const RAW = {
 
   global: {
     /** Single files in the config folder; `cli.json` holds the terminal's settings. */
-    files: [...CONFIG_FILES, 'AGENTS.md', 'cli.json'],
+    files: [...CONFIG_FILES, 'AGENTS.md', 'cli.json', 'package.json'],
     folders: FOLDERS,
     /** `service.json` holds the password of the background service on this PC. */
     neverSynced: ['service.json', 'node_modules'],
@@ -60,7 +63,7 @@ const RAW = {
     /** Files in the project root. */
     rootFiles: [...CONFIG_FILES, 'AGENTS.md'],
     /** Single files in `<project>/.opencode/`. */
-    files: CONFIG_FILES,
+    files: [...CONFIG_FILES, 'package.json'],
     folders: FOLDERS,
     neverSynced: ['.git', '.opencode/node_modules'],
     /** `plan/` and `plans/`: the plans OpenCode's plan agent writes. */
@@ -149,6 +152,37 @@ const RAW = {
   },
 
   /**
+   * Settings a merge does not mix: a server is one program or address, a provider's key belongs to
+   * its address, and the last permission that matches wins, so the order of a set of them counts.
+   */
+  wholeSettings: [
+    // Version 1 has the servers right in `mcp`.
+    { setting: 'mcp.servers.*', same: ['command', 'url'] },
+    { setting: 'mcp.*', same: ['command', 'url'] },
+    { setting: 'identities.*', same: ['type', 'issuer', 'command', 'client_id'] },
+    ...['providers', 'provider'].map((key) => ({
+      setting: `${key}.*`,
+      same: [
+        'package',
+        'npm',
+        'api',
+        ...['settings', 'options'].flatMap((part) => [`${part}.baseURL`, `${part}.resourceName`]),
+      ],
+      // One saved with only its models is the same one as here.
+      ifGiven: true,
+      signIn: [
+        'env',
+        'headers',
+        'identity',
+        ...['settings', 'options'].flatMap((part) => [`${part}.apiKey`, `${part}.headers`]),
+      ],
+    })),
+    ...['', 'agent.*.', 'agents.*.', 'mode.*.'].flatMap((start) =>
+      ['permission', 'tools'].map((key) => ({ setting: start + key })),
+    ),
+  ],
+
+  /**
    * Skills shared by several agents, which OpenCode reads too: in the home folder and in a project.
    */
   sharedSkills: '.agents/skills',
@@ -199,6 +233,15 @@ const PathsDataSchema = z.strictObject({
     knownState: names,
   }),
   reviewedSettings: z.strictObject({ config: names, cli: names }),
+  wholeSettings: z.array(
+    z.strictObject({
+      setting: z.string(),
+      same: names.optional(),
+      either: z.array(names).optional(),
+      ifGiven: z.boolean().optional(),
+      signIn: names.optional(),
+    }),
+  ),
   sharedSkills: z.string(),
   codeFolders: names,
   skippedNames: names,

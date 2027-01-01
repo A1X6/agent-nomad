@@ -188,6 +188,7 @@ const MORE_PROJECT: Readonly<Record<string, string>> = {
     '{ // comment\n  "configurations": [{ "name": "web", "program": "server.js" }] }\n',
   '.claude/approvals.yml': 'rules: []\n',
   '.claude/classifiers/risk/def.yml': 'question: How risky?\n',
+  '.claude/code-review/eval/set.json': '{"pulls":[]}\n',
 };
 const at = (folder: string, path: string) => join(folder, ...path.split('/'));
 

@@ -30,6 +30,8 @@ import {
   writeClaudeJsonProject,
   testRestorer,
 } from './claude-code-project-fixtures.ts';
+import { CLAUDE_CODE_ITEMS } from '../src/agents/claude-code/setup-items.ts';
+import { lineEndingsFor } from '../src/system/line-endings.ts';
 import { collected, collectedJson, readJson, readText, writeTestFile } from './fakes.ts';
 import {
   CLAUDE_JSON_BUNDLE_PATH,
@@ -37,7 +39,6 @@ import {
   claudeJsonProjectQuestion,
   LOCAL_MARKETPLACES_PREFIX,
   hooksForOtherOs,
-  lineEndingsFor,
   projectDirName,
   sameForRestore,
   type ClaudeCodeRestorer,
@@ -1253,4 +1254,61 @@ describe('restorer: files the memory files import (T111)', () => {
     expect(report.written).toEqual(['CLAUDE.md']);
     expect(report.skipped).toEqual(['.husky/pre-commit', 'tools/run.sh']);
   });
+});
+
+describe('restorer: what a merge keeps', () => {
+  const merged = async (here: unknown, saved: unknown) => {
+    await writeTestFile(join(base, 'settings.json'), JSON.stringify(here));
+    const report = await restoreGlobal([collectedJson('settings.json', saved)], 'merge');
+    return { json: await readJson(join(base, 'settings.json')), report };
+  };
+
+  it('what this PC denies or asks about', async () => {
+    const { json } = await merged(
+      { permissions: { deny: ['Read(.env)'], ask: ['Bash(rm *)'] } },
+      { permissions: { deny: ['WebFetch'], ask: [] } },
+    );
+    expect(json).toEqual({
+      permissions: { deny: ['WebFetch', 'Read(.env)'], ask: ['Bash(rm *)'] },
+    });
+  });
+
+  it('a backup of hooks that go', async () => {
+    const hook = (command: string) => ({ hooks: { Stop: [{ hooks: [{ command }] }] } });
+    expect((await merged(hook('guard'), hook('other'))).report.backups).toHaveLength(1);
+  });
+
+  it('the name this PC uses for where plugins come from', async () => {
+    const { json } = await merged(
+      { additionalMarketplaces: { a: { source: 1 } } },
+      { extraKnownMarketplaces: { b: { source: 2 } } },
+    );
+    expect(json).toEqual({ additionalMarketplaces: { a: { source: 1 }, b: { source: 2 } } });
+  });
+});
+
+it('the script a skill’s own hook runs travels with it', async () => {
+  await writeTestFile(join(home, 'tools', 'guard.sh'), 'guard');
+  await writeTestFile(
+    join(base, 'skills', 's', 'SKILL.md'),
+    '---\nname: s\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: ~/tools/guard.sh\n---\nS',
+  );
+  const files = await globalCollector().collect({ kind: 'global' }, { includeMemory: false });
+  const script = files.find((file) => file.path === '.agentnomad/home/tools/guard.sh');
+  expect(script).toBeDefined();
+  const skill = CLAUDE_CODE_ITEMS.split(files).find((item) => item.id === 'skills/s');
+  expect(skill).toMatchObject({ group: 'skills', label: 's' });
+  expect(skill?.files).toContainEqual(script);
+  const report = await restoreGlobal(files, 'overwrite');
+  expect(report.skipped).toEqual([]);
+});
+
+it('a merge that changes nothing writes nothing, however this PC’s paths are written', async () => {
+  const path = join(base, 'settings.json');
+  const saved = { env: { DIRS: join(home, 'a') }, theme: 'dark' };
+  const text = `${JSON.stringify(saved, null, 2)}\n`;
+  await writeTestFile(path, text);
+  const report = await restoreGlobal([collected('settings.json', JSON.stringify(saved))], 'merge');
+  expect(report.written).toEqual([]);
+  expect(await readText(path)).toBe(text);
 });

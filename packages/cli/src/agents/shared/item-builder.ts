@@ -50,12 +50,16 @@ export class ItemBuilder<G extends string = string> {
       });
       return;
     }
-    if (options.relabel === true) known.label = label;
+    if (options.relabel === true) Object.assign(known, { label, group });
     // Two parts of one file for the same thing (its on/off setting and its answers) are one.
     const index = known.files.findIndex((entry) => entry.path === file.path);
     const before = known.files[index];
     if (before === undefined) known.files.push(file);
     else known.files[index] = joinParts(before, file);
+  }
+
+  remove(id: string): void {
+    this.#items.delete(id);
   }
 
   items(): SetupItem[] {

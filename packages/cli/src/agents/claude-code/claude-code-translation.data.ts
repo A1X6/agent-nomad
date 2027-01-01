@@ -10,6 +10,7 @@ import type { Action } from '../portable.ts';
 export const TOOLS: Readonly<Record<string, Exclude<Action, object>>> = {
   Bash: 'shell',
   PowerShell: 'shell',
+  Monitor: 'shell',
   Read: 'read',
   Edit: 'edit',
   Write: 'edit',
@@ -36,6 +37,22 @@ export const TOOLS_OF: Readonly<Record<Exclude<Action, object>, readonly string[
   agent: ['Agent'],
   skill: ['Skill'],
 };
+
+/** More tools that do what an action is: to take the action away, all of them go. */
+export const MORE_TOOLS_OF: Readonly<Partial<Record<Exclude<Action, object>, readonly string[]>>> =
+  {
+    shell: ['PowerShell', 'Monitor'],
+    edit: ['NotebookEdit'],
+  };
+
+/** Subagents Claude Code brings, which no other agent has by these names. */
+export const BUILT_IN_AGENTS: ReadonlySet<string> = new Set([
+  'claude-code-guide',
+  'Explore',
+  'general-purpose',
+  'Plan',
+  'statusline-setup',
+]);
 
 /** Subagent colors, as the hex values other agents take. */
 export const COLORS: Readonly<Record<string, string>> = {

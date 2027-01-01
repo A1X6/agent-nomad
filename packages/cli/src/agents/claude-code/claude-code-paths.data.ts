@@ -153,6 +153,10 @@ const RAW = {
       'daemon.json',
       'spares',
       'cc-plugin-buddy',
+      // The bot tokens of chat channels (Telegram, Discord) and who may write to them, and an older
+      // name of `~/.claude.json`, with the login (channels docs and error reference, 2.1.358).
+      'channels',
+      '.config.json',
     ],
     /**
      * Other things Claude Code keeps in the base folder that are known and deliberately
@@ -218,6 +222,7 @@ const RAW = {
       'loop.md',
       'launch.json',
       'approvals.yml',
+      'approvals.yaml',
       ...SECURITY_RULES,
       ...SECURITY_RULES.map((name) => name.replace(/(\.[a-z]+)$/, '.local$1')),
     ],
@@ -232,6 +237,8 @@ const RAW = {
       'hooks',
       // The questions Claude Approvals asks about a pull request.
       'classifiers',
+      // The pull requests `/eval-builder` tests the code review on, kept to share with the team.
+      'code-review',
     ],
     /** Opt-in: subagent memory with `memory: project`. */
     memoryFolders: ['agent-memory'],
@@ -301,6 +308,28 @@ const RAW = {
     },
   },
 
+  /**
+   * Settings a merge does not mix: one MCP server is one program or address, and a marketplace's
+   * sign-in headers must not go to another address (its settings reference says so too).
+   */
+  wholeSettings: [
+    { setting: 'mcpServers.*', same: ['command', 'args', 'url'] },
+    { setting: 'extraKnownMarketplaces.*', same: ['source'] },
+    { setting: 'additionalMarketplaces.*', same: ['source'] },
+    { setting: 'statusLine', same: ['command'] },
+    // The key for one address is never sent to another.
+    {
+      setting: 'env',
+      same: ['ANTHROPIC_BASE_URL'],
+      ifGiven: true,
+      drops: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS'],
+      signIn: ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_CUSTOM_HEADERS'],
+    },
+  ],
+
+  /** Lists a merge puts together: what this PC denies or asks about stays so. */
+  joinedLists: ['permissions.deny', 'permissions.ask'],
+
   /** Names skipped anywhere inside a synced folder: tool state and OS clutter. */
   skippedNames: [
     '.git',
@@ -342,11 +371,24 @@ const RAW = {
   ],
 
   /**
+   * More of its keys that are the user's choice in `/config`, for settings any file may hold
+   * (settings reference, 2.1.358); the settings files win over them.
+   */
+  claudeJsonChoiceKeys: ['respectGitignore', 'workflowSizeGuideline'],
+
+  /**
    * Keys of a project's entry in `~/.claude.json` (`projects[<path>]`) that are its setup
    * (T109): local-scope MCP servers (the default of `claude mcp add`) and the choices made for
    * the project's `.mcp.json` servers. Trust, history and allowed tools are never taken.
    */
-  claudeJsonProjectKeys: ['mcpServers', 'enabledMcpjsonServers', 'disabledMcpjsonServers'],
+  claudeJsonProjectKeys: [
+    'mcpServers',
+    'enabledMcpjsonServers',
+    'disabledMcpjsonServers',
+    // Servers turned off in `/mcp`, and ones of Claude Code itself turned on (MCP docs, 2.1.358).
+    'disabledMcpServers',
+    'enabledMcpServers',
+  ],
 
   /**
    * Settings keys about how Claude Code looks and talks, listed under "Look & style" when the
@@ -422,6 +464,18 @@ const RAW = {
   packageRunners: ['npx', 'bunx', 'pnpx', 'uvx'],
 };
 
+/** See `WholeSetting` in core. */
+const WholeSettings = z.array(
+  z.strictObject({
+    setting: z.string(),
+    same: z.array(z.string()).optional(),
+    either: z.array(z.array(z.string())).optional(),
+    ifGiven: z.boolean().optional(),
+    drops: z.array(z.string()).optional(),
+    signIn: z.array(z.string()).optional(),
+  }),
+);
+
 const names = z.array(
   z
     .string()
@@ -472,9 +526,12 @@ const PathsDataSchema = z.strictObject({
       extension: z.string().regex(/^\.[a-z]+$/),
     }),
   }),
+  wholeSettings: WholeSettings,
+  joinedLists: names,
   skippedNames: names,
   ignoredCopyPatterns: z.array(Pattern),
   claudeJsonPreferenceKeys: names,
+  claudeJsonChoiceKeys: names,
   claudeJsonProjectKeys: names,
   lookSettings: names,
   scriptExtensions: z.array(z.string().regex(/^\.[a-z0-9]+$/)),

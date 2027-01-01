@@ -1,3 +1,5 @@
+import { isOrderedBy } from '@agentnomad/core';
+
 import { isJsonObject } from '../../system/json.ts';
 import type { CollectedFile, ItemGroup, SetupItem, SetupItems } from '../adapter.ts';
 import { HOME_PREFIX } from '../shared/bundle-paths.ts';
@@ -215,6 +217,7 @@ function withNamedFiles(
 /** How an OpenCode setup splits into things; every file goes to at least one. */
 export const OPENCODE_ITEMS: SetupItems = {
   groups: Object.values(GROUPS),
+  orderCounts: isOrderedBy(OPENCODE_PATHS.wholeSettings),
   split(files) {
     const to: Builder = new ItemBuilder();
     const chats: SetupItem[] = [];

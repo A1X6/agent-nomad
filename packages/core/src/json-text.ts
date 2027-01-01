@@ -82,9 +82,14 @@ function layoutOf(text: string) {
 /**
  * `text`, a JSON object, changed so that it says `target`: only keys that differ are added,
  * replaced or removed, and everything else in the file stays as the user wrote it. Lists are
- * replaced whole. `undefined` when `text` is not a JSON object.
+ * replaced whole, and so is an object whose order counts (`ordered`) and is another one.
+ * `undefined` when `text` is not a JSON object.
  */
-export function editJsonText(text: string, target: Record<string, unknown>): string | undefined {
+export function editJsonText(
+  text: string,
+  target: Record<string, unknown>,
+  ordered: (path: readonly string[]) => boolean = () => false,
+): string | undefined {
   let edited = withoutMark(text);
   const formattingOptions = layoutOf(edited);
   const set = (path: string[], value: unknown) => {
@@ -96,8 +101,12 @@ export function editJsonText(text: string, target: Record<string, unknown>): str
     }
     for (const [key, value] of Object.entries(to)) {
       const before = Object.hasOwn(from, key) ? from[key] : undefined;
-      if (isPlainObject(before) && isPlainObject(value)) walk([...path, key], before, value);
-      else if (!Object.hasOwn(from, key) || !same(before, value)) set([...path, key], value);
+      const at = [...path, key];
+      if (isPlainObject(before) && isPlainObject(value)) {
+        // Written out, two objects with their keys in another order differ.
+        if (!ordered(at)) walk(at, before, value);
+        else if (JSON.stringify(before) !== JSON.stringify(value)) set(at, value);
+      } else if (!Object.hasOwn(from, key) || !same(before, value)) set(at, value);
     }
   };
   const start = parseJsonText(edited);

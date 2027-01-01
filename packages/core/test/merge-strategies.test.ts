@@ -31,9 +31,10 @@ function mergedJson(existing: unknown, incoming: unknown): unknown {
   const writes = jsonMerge.resolve(
     conflict('settings.json', JSON.stringify(existing), JSON.stringify(incoming)),
   );
-  expect(writes).toHaveLength(1);
-  expect(writes[0]?.path).toBe('settings.json');
-  return JSON.parse(text(writes[0]));
+  // A backup comes first when something only this PC had is gone.
+  const last = writes.at(-1);
+  expect(last?.path).toBe('settings.json');
+  return JSON.parse(text(last));
 }
 
 describe('every strategy', () => {
@@ -226,4 +227,189 @@ describe('selectMergeStrategy: the user choice and file type decide the strategy
       'text-side-by-side',
     );
   });
+});
+
+describe('settings a merge does not mix', () => {
+  const merge = createMergeStrategies({
+    now: fixedNow,
+    whole: [
+      { setting: 'servers.*', same: ['command', 'url'] },
+      { setting: 'env', either: [['filters'], ['exclude', 'include']] },
+      { setting: 'rules' },
+    ],
+  }).jsonMerge;
+  const run = (existing: unknown, incoming: unknown) =>
+    merge.resolve(conflict('a.json', JSON.stringify(existing), JSON.stringify(incoming)));
+  const merged = (existing: unknown, incoming: unknown): unknown =>
+    JSON.parse(text(run(existing, incoming).at(-1)));
+
+  it('keeps what this PC added to the same server', () => {
+    const here = { servers: { a: { url: 'u', enabled: false, token: 'mine' } } };
+    expect(merged(here, { servers: { a: { url: 'u', note: 'n' } } })).toEqual({
+      servers: { a: { url: 'u', enabled: false, token: 'mine', note: 'n' } },
+    });
+  });
+
+  it('never gives a key of this PC to another server, and backs the file up', () => {
+    const here = { servers: { a: { url: 'u', token: 'mine' }, b: { url: 'b' } } };
+    const writes = run(here, { servers: { a: { url: 'other' } } });
+    expect(writes.map((write) => write.path)).toEqual([`a.json${BACKUP_MARKER}${STAMP}`, 'a.json']);
+    expect(JSON.parse(text(writes[0]))).toEqual(here);
+    expect(JSON.parse(text(writes[1]))).toEqual({
+      servers: { a: { url: 'other' }, b: { url: 'b' } },
+    });
+  });
+
+  it('takes one of two ways that exclude each other', () => {
+    expect(merged({ env: { filters: 1, set: 2 } }, { env: { exclude: 3 } })).toEqual({
+      env: { exclude: 3 },
+    });
+    expect(merged({ env: { exclude: 1, set: 2 } }, { env: { include: 3 } })).toEqual({
+      env: { exclude: 1, set: 2, include: 3 },
+    });
+    expect(merged({ env: { set: 2 } }, { env: { filters: 3 } })).toEqual({
+      env: { set: 2, filters: 3 },
+    });
+  });
+
+  it('takes rules whose order counts as they come, in that order', () => {
+    const write = run({ rules: { b: 1, a: 2, x: 3 } }, { rules: { a: 2, b: 1 } }).at(-1);
+    expect(text(write).indexOf('"a"')).toBeLessThan(text(write).indexOf('"b"'));
+    expect(JSON.parse(text(write))).toEqual({ rules: { a: 2, b: 1 } });
+  });
+});
+
+describe('what a merge takes away', () => {
+  const merge = createMergeStrategies({
+    now: fixedNow,
+    whole: [
+      { setting: 'servers.*', same: ['command'] },
+      { setting: 'providers.*', same: ['url'], ifGiven: true },
+    ],
+    joined: ['rules.deny'],
+  }).jsonMerge;
+  const run = (existing: unknown, incoming: unknown) => {
+    const writes = merge.resolve(
+      conflict('a.json', JSON.stringify(existing), JSON.stringify(incoming)),
+    );
+    return { backup: writes.length === 2, merged: JSON.parse(text(writes.at(-1))) as unknown };
+  };
+
+  it.each([
+    ['an entry of a list', { a: [1, 2] }, { a: [2] }],
+    [
+      'a value deep in another server',
+      { servers: { s: { command: 'a', env: { K: 1 } } } },
+      { servers: { s: { command: 'b', env: {} } } },
+    ],
+    ['a table for a value', { a: { x: 1 } }, { a: 1 }],
+  ])('backs the file up before it loses %s', (_, existing, incoming) => {
+    expect(run(existing, incoming).backup).toBe(true);
+  });
+
+  it.each([
+    ['a value with another one', { a: 1 }, { a: 2 }],
+    ['a list that only grows', { a: [1] }, { a: [1, 2] }],
+    ['a path with other slashes', { a: ['C:\\\\x'] }, { a: ['C:/x', 'b'] }],
+  ])('makes no backup for %s', (_, existing, incoming) => {
+    expect(run(existing, incoming).backup).toBe(false);
+  });
+
+  it('the same program with other slashes is the same server', () => {
+    const here = { servers: { s: { command: 'C:\\x\\a', env: { K: 1 } } } };
+    expect(run(here, { servers: { s: { command: 'C:/x/a', env: {} } } })).toEqual({
+      backup: false,
+      merged: { servers: { s: { command: 'C:/x/a', env: { K: 1 } } } },
+    });
+  });
+
+  it('one saved without an address is the one here', () => {
+    const here = { providers: { p: { url: 'gateway', key: 1 } } };
+    expect(run(here, { providers: { p: { models: 2 } } }).merged).toEqual({
+      providers: { p: { url: 'gateway', key: 1, models: 2 } },
+    });
+    expect(run(here, { providers: { p: { url: 'other' } } }).merged).toEqual({
+      providers: { p: { url: 'other' } },
+    });
+  });
+
+  it('puts lists that protect together', () => {
+    expect(run({ rules: { deny: ['a', 'b'] } }, { rules: { deny: ['c', 'a'] } })).toEqual({
+      backup: false,
+      merged: { rules: { deny: ['c', 'a', 'b'] } },
+    });
+  });
+});
+
+describe('keys that are paths, and keys that belong to an address', () => {
+  const merge = createMergeStrategies({
+    now: fixedNow,
+    whole: [
+      { setting: 'env', same: ['URL'], ifGiven: true, drops: ['TOKEN'] },
+      { setting: 'servers.*', same: ['url'] },
+    ],
+    joined: ['deny'],
+  }).jsonMerge;
+  const run = (existing: unknown, incoming: unknown) => {
+    const writes = merge.resolve(
+      conflict('a.json', JSON.stringify(existing), JSON.stringify(incoming)),
+    );
+    return { backup: writes.length === 2, merged: JSON.parse(text(writes.at(-1))) as unknown };
+  };
+
+  it('a key with other slashes is the same key', () => {
+    expect(run({ p: { 'C:\\k': 'deny' }, x: 1 }, { p: { 'C:/k': 'deny' }, x: 2 }).merged).toEqual({
+      p: { 'C:\\k': 'deny' },
+      x: 2,
+    });
+  });
+
+  it('a token goes when the address is another one, and the rest stays', () => {
+    const here = { env: { URL: 'mine', TOKEN: 'k', EDITOR: 'vi' } };
+    expect(run(here, { env: { URL: 'other' } })).toEqual({
+      backup: true,
+      merged: { env: { URL: 'other', EDITOR: 'vi' } },
+    });
+    expect(run(here, { env: { LANG: 'de' } })).toEqual({
+      backup: false,
+      merged: { env: { URL: 'mine', TOKEN: 'k', EDITOR: 'vi', LANG: 'de' } },
+    });
+  });
+
+  it('a key of a server that is replaced is backed up', () => {
+    const server = (key: string) => ({ servers: { s: { url: 'u', headers: { K: key } } } });
+    expect(run(server('mine'), server('saved')).backup).toBe(true);
+  });
+
+  it('a list that is put together has nothing twice', () => {
+    expect(run({ deny: ['a', 'a', 'b'] }, { deny: ['a', 'a'] }).merged).toEqual({
+      deny: ['a', 'b'],
+    });
+  });
+});
+
+it('a key saved without an address is not sent to the address only this PC has', () => {
+  const merge = createMergeStrategies({
+    now: fixedNow,
+    whole: [{ setting: 'p.*', same: ['o.baseURL'], ifGiven: true, signIn: ['env', 'o.apiKey'] }],
+  }).jsonMerge;
+  const merged = (here: unknown, saved: unknown): unknown =>
+    JSON.parse(
+      text(
+        merge
+          .resolve(
+            conflict(
+              'a.json',
+              JSON.stringify({ p: { x: here } }),
+              JSON.stringify({ p: { x: saved } }),
+            ),
+          )
+          .at(-1),
+      ),
+    );
+  const saved = { o: { apiKey: 'real', timeout: 1 }, env: ['KEY'] };
+  expect(merged({ o: { baseURL: 'gateway', apiKey: 'mine' } }, saved)).toEqual({
+    p: { x: { o: { baseURL: 'gateway', apiKey: 'mine', timeout: 1 } } },
+  });
+  expect(merged({ name: 'n' }, saved)).toEqual({ p: { x: { name: 'n', ...saved } } });
 });

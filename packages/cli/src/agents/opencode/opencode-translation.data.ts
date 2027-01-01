@@ -21,6 +21,9 @@ export const ACTIONS: Readonly<Record<Exclude<Action, object>, string>> = {
 export const OLD_ACTIONS: Readonly<Record<string, Exclude<Action, object>>> = {
   bash: 'shell',
   task: 'agent',
+  write: 'edit',
+  patch: 'edit',
+  apply_patch: 'edit',
 };
 
 /** Actions no other agent has as a permission. */

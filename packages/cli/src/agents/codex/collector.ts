@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
 
+import { exists } from '../../system/files.ts';
 import type { CollectedFile, CollectOptions, Collector, ScopeTarget } from '../adapter.ts';
 import { HOME_PREFIX } from '../shared/bundle-paths.ts';
 import { pathsOf } from '../shared/detector-system.ts';
@@ -15,7 +16,7 @@ import {
   withoutLocal,
 } from './codex-config.ts';
 import { CODEX_PATHS as DATA } from './codex-paths.data.ts';
-import { isNamed, pointedToBy } from './named-files.ts';
+import { isNamed, moreInstructionsHere, pointedToBy } from './named-files.ts';
 import { isRefused, SKIPPED_NAMES } from './restore-rules.ts';
 
 export interface CollectorOptions extends PlaceContext {
@@ -85,8 +86,14 @@ export function createCodexCollector(context: CollectorOptions): Collector {
     files: FileGatherer,
     onSkipped: LeftOut,
   ): Promise<CollectedFile[]> {
-    const pointed = pointedToBy(target, found, context);
+    const pointed = pointedToBy(target, found, {
+      ...context,
+      moreInstructions: target.kind === 'project' ? await moreInstructionsHere(context) : [],
+    });
     for (const { what, reason } of pointed.leftOut) onSkipped(what, reason);
+    for (const { nativePath, what, reason } of pointed.notTaken) {
+      if (await exists(nativePath)) onSkipped(what, reason);
+    }
     const more: CollectedFile[] = [];
     for (const { nativePath, bundlePath, what, required } of pointed.files) {
       const file = await files.readIfFile(nativePath, bundlePath);
