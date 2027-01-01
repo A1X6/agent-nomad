@@ -241,8 +241,9 @@ it.skipIf(!enabled)(
       await rm(at(three, '.codex/rules/converted.rules'));
       await open(three, model, true);
     } finally {
-      await Promise.all([one, two, three].map((pc) => pc.remove()));
-      await Promise.all([server.close(), model.close()]);
+      // Its outcome never hides the one of the test.
+      await Promise.allSettled([one, two, three].map((pc) => pc.remove()));
+      await Promise.allSettled([server.close(), model.close()]);
     }
   },
 );
@@ -310,7 +311,7 @@ it.skipIf(!enabled)(
       const again = ok(await two.run(['pull', '--agent', 'codex', '--global', ...YES]));
       expect(again.stdout).not.toContain('Plugins to install');
     } finally {
-      await Promise.all([one.remove(), two.remove()]);
+      await Promise.allSettled([one.remove(), two.remove()]);
       await server.close();
     }
   },

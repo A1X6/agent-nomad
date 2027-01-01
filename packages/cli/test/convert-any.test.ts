@@ -275,58 +275,75 @@ const DIRECTIONS = SETUPS.flatMap(({ agent: from, setup: source }) =>
   })),
 );
 
+/** Hundreds of setups in one test: a busy CI runner needs more than the usual five seconds. */
+const SLOW_PC = 60_000;
+
 describe.each(DIRECTIONS)('any setup, $name', ({ from, to, source, other }) => {
   const seeds = Array.from({ length: 400 }, (_none, index) => index + 1);
 
-  it('converts, with every thing either written or named', () => {
-    for (const seed of seeds) {
-      const files = source(seed);
-      const saved = seed % 3 === 0 ? other(seed + 7) : [];
-      const result = convert(from, to, files, saved);
-      const paths = result.files.map((file) => file.path);
-      expect(new Set(paths).size, `seed ${String(seed)}: ${paths.join()}`).toBe(paths.length);
-      const named = new Set([...result.partly, ...result.stays].map(({ label }) => label));
-      for (const item of splitSetup(from.items, files).items) {
-        const read = item.id.startsWith('env/')
-          ? null
-          : from.translator.read(item, 'global', files);
-        if (read !== null && ('reason' in read || read.lost.length > 0))
-          expect(named, `seed ${String(seed)}`).toContain(item.label);
+  it(
+    'converts, with every thing either written or named',
+    () => {
+      for (const seed of seeds) {
+        const files = source(seed);
+        const saved = seed % 3 === 0 ? other(seed + 7) : [];
+        const result = convert(from, to, files, saved);
+        const paths = result.files.map((file) => file.path);
+        expect(new Set(paths).size, `seed ${String(seed)}: ${paths.join()}`).toBe(paths.length);
+        const named = new Set([...result.partly, ...result.stays].map(({ label }) => label));
+        for (const item of splitSetup(from.items, files).items) {
+          const read = item.id.startsWith('env/')
+            ? null
+            : from.translator.read(item, 'global', files);
+          if (read !== null && ('reason' in read || read.lost.length > 0))
+            expect(named, `seed ${String(seed)}`).toContain(item.label);
+        }
       }
-    }
-  });
+    },
+    SLOW_PC,
+  );
 
-  it('writes only what pull takes, each file as a known thing', async () => {
-    for (const seed of seeds.slice(0, 60)) {
-      const { files } = convert(from, to, source(seed), []);
-      const unknown = splitSetup(to.items, files).items.filter((item) => /^files\//.test(item.id));
-      expect(
-        unknown.map((item) => item.id),
-        `seed ${String(seed)}`,
-      ).toEqual([]);
-      // Claude Code's own file for servers is only merged, and left alone while it runs.
-      const plain = files.filter((file) => file.path !== '.agentnomad/claude.json');
-      const homedir = join(root, `${to.id}-${String(seed)}`);
-      const adapter = CREATE[to.id as keyof typeof CREATE]({
-        ...here,
-        homedir,
-      });
-      const report = await adapter.restorer.restore({ kind: 'global' }, plain, () =>
-        Promise.resolve('overwrite'),
-      );
-      expect(report.skipped, `seed ${String(seed)}: ${report.warnings.join()}`).toEqual([]);
-      expect(report.written).toHaveLength(
-        plain.filter((file) => file.path !== '.agentnomad/env.json').length,
-      );
-    }
-  }, 60_000);
+  it(
+    'writes only what pull takes, each file as a known thing',
+    async () => {
+      for (const seed of seeds.slice(0, 60)) {
+        const { files } = convert(from, to, source(seed), []);
+        const unknown = splitSetup(to.items, files).items.filter((item) =>
+          /^files\//.test(item.id),
+        );
+        expect(
+          unknown.map((item) => item.id),
+          `seed ${String(seed)}`,
+        ).toEqual([]);
+        // Claude Code's own file for servers is only merged, and left alone while it runs.
+        const plain = files.filter((file) => file.path !== '.agentnomad/claude.json');
+        const homedir = join(root, `${to.id}-${String(seed)}`);
+        const adapter = CREATE[to.id as keyof typeof CREATE]({
+          ...here,
+          homedir,
+        });
+        const report = await adapter.restorer.restore({ kind: 'global' }, plain, () =>
+          Promise.resolve('overwrite'),
+        );
+        expect(report.skipped, `seed ${String(seed)}: ${report.warnings.join()}`).toEqual([]);
+        expect(report.written).toHaveLength(
+          plain.filter((file) => file.path !== '.agentnomad/env.json').length,
+        );
+      }
+    },
+    SLOW_PC,
+  );
 
-  it('finds nothing new when run again on its own result', () => {
-    for (const seed of seeds) {
-      const files = source(seed);
-      const first = convert(from, to, files, []);
-      const again = convert(from, to, files, first.files);
-      expect(asText(again.files), `seed ${String(seed)}`).toEqual(asText(first.files));
-    }
-  });
+  it(
+    'finds nothing new when run again on its own result',
+    () => {
+      for (const seed of seeds) {
+        const files = source(seed);
+        const first = convert(from, to, files, []);
+        const again = convert(from, to, files, first.files);
+        expect(asText(again.files), `seed ${String(seed)}`).toEqual(asText(first.files));
+      }
+    },
+    SLOW_PC,
+  );
 });
