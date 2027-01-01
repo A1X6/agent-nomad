@@ -219,6 +219,17 @@ describe('what goes together in a Claude Code setup', () => {
     expect(settings).not.toHaveProperty(['enabledPlugins', 'fmt@tools']);
   });
 
+  it('a plugin source by its other name goes with its plugin as well', () => {
+    const source = { tools: { source: { source: 'github', repo: 'a/tools' } } };
+    const files = [
+      collectedJson('settings.json', {
+        enabledPlugins: { 'fmt@tools': true },
+        additionalMarketplaces: source,
+      }),
+    ];
+    expect(split(files).items.map((item) => item.id)).toEqual(['plugins/fmt@tools']);
+  });
+
   it('taking both plugins out takes their marketplace too', () => {
     const less = without(GLOBAL, 'plugins/fmt@tools', 'plugins/lint@tools');
     expect(text(less, '.agentnomad/plugins.json')).not.toContain('a/tools');
@@ -257,4 +268,30 @@ describe('what goes together in a Claude Code setup', () => {
       expect(joined).toEqual(expect.arrayContaining(files));
     },
   );
+});
+
+describe('what never travels alone', () => {
+  it('env with the script CLAUDE_ENV_FILE names', () => {
+    const files = [
+      collectedJson('settings.json', { env: { CLAUDE_ENV_FILE: '~/.claude/env.sh' } }),
+      collected('env.sh', 'export A=1'),
+    ];
+    const env = split(files).items.find((item) => item.id === 'settings/env');
+    expect(paths(env?.files ?? []).sort()).toEqual(['env.sh', 'settings.json']);
+  });
+
+  it('a server of your own with that it is turned off', () => {
+    const files = [
+      collectedJson('.agentnomad/claude-json-project.json', {
+        mcpServers: { db: { command: 'x' } },
+        disabledMcpServers: ['db', 'other'],
+      }),
+    ];
+    const db = split(files).items.find((item) => item.id === 'mcp-local/db');
+    expect(text(db?.files ?? [], '.agentnomad/claude-json-project.json')).toContain(
+      'disabledMcpServers',
+    );
+    const less = without(files, 'mcp-local/db');
+    expect(text(less, '.agentnomad/claude-json-project.json')).not.toContain('"db"');
+  });
 });

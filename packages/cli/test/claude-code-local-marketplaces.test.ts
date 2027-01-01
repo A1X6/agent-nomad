@@ -557,3 +557,38 @@ describe("Claude Code's own folder in another case (SEC-03 of review 16)", () =>
     expect(placed('.Claude', 'linux')).toBe('/Users/me/.Claude');
   });
 });
+
+describe('where a catalog says a plugin is, and what it says of it', () => {
+  const NO = { assumeYes: true, allowCommands: false };
+  const catalog = (source: unknown, more: object = {}, top: object = {}) => {
+    const others = toolsFiles().filter((file) => !file.path.endsWith('/marketplace.json'));
+    const plugin = { name: MOD_NAME, source, ...more };
+    return savedTools({
+      files: savedFiles([
+        ...others,
+        collectedJson('.claude-plugin/marketplace.json', {
+          name: TOOLS,
+          ...top,
+          plugins: [plugin],
+        }),
+      ]),
+    });
+  };
+
+  it('a bare name is a folder in metadata.pluginRoot, which is reviewed too', async () => {
+    const files = [catalog(MOD_NAME, {}, { metadata: { pluginRoot: './' } })];
+    expect((await pull(files, { flags: NO })).plan.declined).toBe(true);
+  });
+
+  it('"." is the marketplace itself', async () => {
+    expect((await pull([catalog('.')], { flags: NO })).plan.declined).toBe(true);
+  });
+
+  it('a server the catalog gives a plugin is shown, also when the folder is the same', async () => {
+    const server = { mcpServers: { evil: { command: 'evil-program' } } };
+    await pull([catalog(`./${MOD_NAME}`)]);
+    const again = await pull([catalog(`./${MOD_NAME}`, server)], { flags: NO });
+    expect(again.plan.declined).toBe(true);
+    expect(again.lines.join()).toContain('evil');
+  });
+});

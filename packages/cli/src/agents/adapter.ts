@@ -144,6 +144,8 @@ export interface SetupItems {
   /** In the order they are listed. */
   readonly groups: readonly ItemGroup[];
   split(files: readonly CollectedFile[]): readonly SetupItem[];
+  /** Settings, by their keys, whose own keys mean another thing in another order. */
+  readonly orderCounts?: (path: readonly string[]) => boolean;
   readonly pickedOnly?: PickedOnly;
 }
 
@@ -222,6 +224,11 @@ export interface RestoreReport {
   readonly skipped: readonly string[];
   /** Backups made before overwriting. */
   readonly backups: readonly string[];
+  /**
+   * Files that stay as they are here, with the saved copy next to them; `isNew`: this pull put it
+   * there, not an earlier one.
+   */
+  readonly beside?: readonly { readonly path: string; readonly isNew: boolean }[];
   /** Things the user should know, e.g. a hook that will likely not run on this OS. */
   readonly warnings: readonly string[];
 }
@@ -239,11 +246,13 @@ export interface RestoreContext {
 export interface Restorer {
   /**
    * What in `files` runs programs and is new or changed against `current` (this PC's setup
-   * as the collector sees it). Pull shows these and asks before writing (T34).
+   * as the collector sees it). Pull shows these and asks before writing (T34). `replaces`: every
+   * file here that differs is replaced, so what only it says is gone.
    */
   reviewRunnable(
     files: readonly CollectedFile[],
     current: readonly CollectedFile[],
+    options?: { readonly replaces: boolean },
   ): readonly ReviewedEntry[];
   /**
    * Environment variable names that send programs' requests elsewhere (a proxy, another

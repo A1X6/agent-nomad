@@ -54,7 +54,7 @@ export const isChatPath = (path: string): boolean =>
   path.startsWith(CHATS_PREFIX) || path === PROMPTS_PATH;
 
 const SESSION_FILE = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\.jsonl$/;
-const PROJECT_FOLDER = /^[A-Za-z0-9-]{1,255}$/;
+const PROJECT_FOLDER = /^[A-Za-z0-9_-]{1,255}$/;
 
 /** What a chat's file says of itself; `null`: nothing a person wrote is in it. */
 interface ChatFacts {

@@ -158,7 +158,8 @@ export async function newPc(
         name,
       );
     },
-    remove: () => rm(root, { recursive: true, force: true }),
+    // A program that was started here may still write for a moment (Codex fetches its plugin list).
+    remove: () => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }),
   };
 }
 

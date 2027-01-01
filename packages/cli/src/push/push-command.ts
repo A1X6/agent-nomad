@@ -695,7 +695,7 @@ export function createPushPlanner(deps: PushDeps) {
       );
       return { setup, result: 'not-done', reason: 'nothing would be left in it' };
     }
-    if (saved !== null && sameFiles(planned.files, saved.files)) {
+    if (saved !== null && sameFiles(planned.files, saved.files, saved.orderCounts)) {
       reporter.info(`The saved ${setup} already holds exactly that; nothing to upload.`);
       return { setup, result: 'done' };
     }

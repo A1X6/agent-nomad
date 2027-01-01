@@ -24,12 +24,15 @@ export const CODEX_CONTENTS: AgentContents = {
     'scripts in ~/.codex that hooks or servers run',
     'your own plugins (~/.agents/plugins/marketplace.json and the folders it lists)',
     'which plugins you use, to install them again',
+    'the settings of the Codex Security plugin',
   ],
   project: [
     'AGENTS.md and AGENTS.override.md',
+    '.worktreeinclude',
     '.codex/ settings, hooks, skills, agents, rules and setup steps',
     '.agents/skills/',
     '.agents/plugins/',
+    'instruction files project_doc_fallback_filenames names',
   ],
   projectAlso: [],
   globalNever: [
@@ -49,5 +52,11 @@ export const CODEX_CONTENTS: AgentContents = {
     flag: '--only chats/<id>',
     help: 'past chats, each one you pick ("Let me choose") or name; never with --yes',
   },
-  projectNever: ['your code', '.env', '.git', 'node_modules'],
+  projectNever: [
+    'your code',
+    '.env',
+    '.git',
+    'node_modules',
+    'setup in its subfolders (it goes with your code)',
+  ],
 };

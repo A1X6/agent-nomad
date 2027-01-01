@@ -9,6 +9,7 @@ import {
   localReferences,
   pluginFolders,
   skillPaths,
+  soundFiles,
 } from './opencode-config.ts';
 import { OPENCODE_PATHS as DATA } from './opencode-paths.data.ts';
 import { isDocument, isRefused, isSetupPath } from './restore-rules.ts';
@@ -167,6 +168,9 @@ export function pointedToBy(
         'it is a folder with your own files; have it on the other PC too',
       );
     }
+    for (const entry of soundFiles(config)) {
+      leftOut.set(named('sound', entry), 'it is a sound file; have it on the other PC too');
+    }
     for (const { entry, isPrompt } of fileReferences(config)) {
       const what = `{file:${entry}} (${file.path})`;
       if (isPrompt) addDocument(what, entry, beside);
@@ -185,6 +189,8 @@ export function pointedToBy(
  * page): Markdown at the top, and every folder with a `SKILL.md`, with all it holds.
  */
 export function skillFilesOf(paths: readonly string[]): Set<string> {
+  // The folder is one skill itself.
+  if (paths.includes('SKILL.md')) return new Set(paths);
   const skills = paths
     .filter((path) => path.endsWith('/SKILL.md'))
     .map((path) => path.slice(0, -'/SKILL.md'.length));

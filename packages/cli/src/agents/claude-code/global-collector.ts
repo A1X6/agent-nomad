@@ -1,3 +1,4 @@
+import { hooksJsonIn } from './runnable-markdown.ts';
 import { isFile } from '../../system/files.ts';
 import type { CollectedFile, CollectOptions, Collector, ScopeTarget } from '../adapter.ts';
 import { underAnyFolder } from '../shared/bundle-paths.ts';
@@ -227,6 +228,8 @@ export function createClaudeCodeGlobalCollector(options: GlobalCollectorOptions)
       const settingsJsons = found
         .filter((file) => settingsFiles.includes(file.path))
         .map((file) => new TextDecoder().decode(file.content));
+      // Skills, commands and subagents have hooks of their own.
+      settingsJsons.push(...found.flatMap((file) => hooksJsonIn(file) ?? []));
       const skippedScript = onceEachScript(collectOptions.onSkipped);
       for (const text of settingsJsons) {
         found.push(...(await hookScriptFiles(files, text, skippedScript)));

@@ -1,3 +1,4 @@
+import { hooksJsonIn } from './runnable-markdown.ts';
 import { isJsonObject, strings } from '../../system/json.ts';
 import type { CollectedFile, ItemGroup, SetupItems } from '../adapter.ts';
 import { foldedName, underFolder } from '../shared/bundle-paths.ts';
@@ -32,6 +33,12 @@ import {
   CLAUDE_JSON_PROJECT_BUNDLE_PATH,
   PROJECT_SETTINGS_FILES,
 } from './project-paths.ts';
+import {
+  BUILT_IN_MARKETPLACE,
+  ENV_FILE_VARIABLE,
+  PLUGIN_SOURCE_SETTINGS,
+  PLUGINS_SETTING,
+} from './reviewed-settings.ts';
 import { SKILLS_DIR_MARKETPLACE, skillsPluginFolders } from './skills-dir-plugins.ts';
 
 /*
@@ -62,14 +69,11 @@ const HOOKS_ITEM = 'hooks';
 const HOOK_SETTINGS: ReadonlySet<string> = new Set(['hooks', 'statusLine', 'subagentStatusLine']);
 
 /** Settings keys that hold one entry per plugin (`<name>@<marketplace>`). */
-const PLUGIN_SETTINGS: ReadonlySet<string> = new Set(['enabledPlugins', 'pluginConfigs']);
-/** The settings key that holds one entry per marketplace. */
-const MARKETPLACE_SETTING = 'extraKnownMarketplaces';
+const PLUGIN_SETTINGS: ReadonlySet<string> = new Set([PLUGINS_SETTING, 'pluginConfigs']);
+/** The settings key that holds one entry per marketplace, by either of its names. */
+const isMarketplaceSetting = (key: string) => PLUGIN_SOURCE_SETTINGS.some((name) => name === key);
 
 const LOOK_SETTINGS: ReadonlySet<string> = new Set(DATA.lookSettings);
-
-/** Claude Code's own plugins, which the user only turns on or off. */
-const BUILT_IN_MARKETPLACE = 'builtin';
 
 /** `.mcp.json` approvals of a project, each a list of server names. */
 const APPROVAL_KEYS = ['enabledMcpjsonServers', 'disabledMcpjsonServers'] as const;
@@ -173,11 +177,7 @@ function splitSettings(
         const thing = pluginThing(id, context);
         to.add(thing.id, 'plugins', thing.label, part({ [id]: setting }));
       }
-    } else if (
-      key === MARKETPLACE_SETTING &&
-      isJsonObject(value) &&
-      Object.keys(value).length > 0
-    ) {
+    } else if (isMarketplaceSetting(key) && isJsonObject(value) && Object.keys(value).length > 0) {
       for (const [marketplace, setting] of Object.entries(value)) {
         for (const thing of marketplaceThings(marketplace, context))
           to.add(thing.id, 'plugins', thing.label, part({ [marketplace]: setting }));
@@ -207,9 +207,29 @@ function helperScripts(
 ): ReadonlyMap<string, { readonly things: Set<string>; byHooks: boolean }> {
   const found = new Map<string, { readonly things: Set<string>; byHooks: boolean }>();
   for (const file of files) {
+    // A skill, command or subagent with hooks of its own.
+    const own = hooksJsonIn(file);
+    if (own !== null) {
+      const inside = file.path.replace(/^\.claude\//, '');
+      const [folder = '', name = ''] = inside.split('/');
+      const text = own.replaceAll('{{HOME}}', HOME);
+      for (const { bundlePath } of file.path.startsWith('.claude/')
+        ? projectHookScripts(text, { projectDir: PROJECT, platform: 'linux' })
+        : hookScripts(text, { homedir: HOME, baseDir: `${HOME}/.claude`, platform: 'linux' })) {
+        if (bundlePath.replace(/^\.claude\//, '').startsWith(`${folder}/${name}/`)) continue;
+        const known = found.get(bundlePath) ?? { things: new Set<string>(), byHooks: false };
+        known.things.add(`${folder}/${name}`);
+        found.set(bundlePath, known);
+      }
+      continue;
+    }
     const settings = isSettingsFile(file.path) ? parsed(file) : null;
     if (settings === null) continue;
-    const helpers = new Set(helperCommands(settings).map(({ key }) => key));
+    const env = settings['env'];
+    const helpers = new Set([
+      ...helperCommands(settings).map(({ key }) => key),
+      ...(isJsonObject(env) && env[ENV_FILE_VARIABLE] !== undefined ? ['env'] : []),
+    ]);
     const scriptsOf = (part: Record<string, unknown>) => {
       const text = JSON.stringify(part).replaceAll('{{HOME}}', HOME);
       return file.path.startsWith('.claude/')
@@ -329,15 +349,29 @@ function splitSharedFile(
     splitServers(file, 'mcp', '', to, (key, value) => {
       to.add(`settings/${key}`, 'basics', key, partOf(file, { [key]: value }));
     });
-  else if (file.path === CLAUDE_JSON_PROJECT_BUNDLE_PATH && parsed(file) !== null)
+  else if (file.path === CLAUDE_JSON_PROJECT_BUNDLE_PATH && parsed(file) !== null) {
+    const own = parsed(file)?.[CLAUDE_JSON_MCP_KEY];
     splitServers(file, 'mcp-local', ' (only you)', to, (key, value) => {
+      if (key === 'disabledMcpServers') {
+        // That a server is off goes with it.
+        for (const server of strings(value)) {
+          const isOwn = isJsonObject(own) && Object.hasOwn(own, server);
+          to.add(
+            isOwn ? `mcp-local/${server}` : 'mcp-file',
+            'tools',
+            isOwn ? `${server} (only you)` : 'Other MCP choices',
+            partOf(file, { [key]: [server] }),
+          );
+        }
+        return;
+      }
       const approval = APPROVAL_KEYS.some((name) => name === key);
       for (const server of approval ? strings(value) : [])
         to.add(`mcp/${server}`, 'tools', server, partOf(file, { [key]: [server] }));
       if (!approval)
         to.add('mcp-file', 'tools', 'Other MCP choices', partOf(file, { [key]: value }));
     });
-  else return false;
+  } else return false;
   return true;
 }
 
@@ -352,6 +386,7 @@ const ENTRY_FOLDERS: Readonly<Record<string, { group: GroupId; what: string }>> 
   workflows: { group: 'skills', what: ' (workflow)' },
   'scheduled-tasks': { group: 'skills', what: ' (scheduled task)' },
   classifiers: { group: 'basics', what: ' (Claude Approvals classifier)' },
+  'code-review': { group: 'basics', what: ' (code review test set)' },
   rules: { group: 'basics', what: ' (rule)' },
   themes: { group: 'look', what: ' (theme)' },
   'output-styles': { group: 'look', what: ' (output style)' },
@@ -363,6 +398,7 @@ const SINGLE_FILES: Readonly<Record<string, string>> = {
   'loop.md': '/loop prompt',
   'launch.json': 'Dev servers of the desktop app (launch.json)',
   'approvals.yml': 'Claude Approvals rules (approvals.yml)',
+  'approvals.yaml': 'Claude Approvals rules (approvals.yaml)',
   'REVIEW.md': 'Code review instructions (REVIEW.md)',
 };
 

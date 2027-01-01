@@ -11,6 +11,7 @@ import { agentVersionNotice } from '../notices.ts';
 import { envValue, nodeDetectorSystem, pathsOf } from '../shared/detector-system.ts';
 import { createFileWriter } from '../shared/file-writer.ts';
 import { findGit } from '../shared/folder-files.ts';
+import { movedFolderNote } from '../shared/moved-folder.ts';
 import { createProgramCli } from '../shared/program-cli.ts';
 import { CHATS_GROUP } from '../shared/saved-chats.ts';
 import { chatIdOf, chatsNote, collectChats, planChats } from './chats.ts';
@@ -51,6 +52,7 @@ export function createCodexAdapter(options: CodexAdapterOptions): AgentAdapter {
   const { homedir, platform } = options;
   const system = nodeDetectorSystem(options.env, homedir, platform);
   const context = { baseDir: codexHome(system), homedir, platform };
+  const folder = { ...context, displayName: 'Codex', usual: '.codex' };
   const path = pathsOf(platform);
   const now = options.now ?? (() => new Date());
   const collector = createCodexCollector({ ...context, git: () => findGit(system) });
@@ -105,7 +107,7 @@ export function createCodexAdapter(options: CodexAdapterOptions): AgentAdapter {
       project
         ? [...DATA.project.files, ...DATA.project.folders, ...DATA.project.knownState]
         : [
-            ...global.files,
+            ...global.files.map((entry) => entry.split('/')[0] ?? ''),
             ...global.folders,
             ...global.memoryFolders,
             ...global.neverSynced.map((entry) => entry.split('/')[0] ?? ''),
@@ -149,6 +151,8 @@ export function createCodexAdapter(options: CodexAdapterOptions): AgentAdapter {
     contents: CODEX_CONTENTS,
     async planRestore(plan) {
       const chosen: string[] = [];
+      const moved = movedFolderNote(folder, plan.files, 'pull');
+      if (moved !== null) plan.reporter.warn(moved);
       const install = await planPlugins(plan, { ...context, cli }, chosen);
       const chats = await planChats(plan, { ...context, writer }, chosen);
       let written: readonly string[] = [];
@@ -163,6 +167,7 @@ export function createCodexAdapter(options: CodexAdapterOptions): AgentAdapter {
             written,
             skipped: reports.flatMap((report) => report.skipped),
             backups: reports.flatMap((report) => report.backups),
+            beside: reports.flatMap((report) => report.beside ?? []),
             warnings: reports.flatMap((report) => report.warnings),
           };
         },
@@ -219,6 +224,8 @@ export function createCodexAdapter(options: CodexAdapterOptions): AgentAdapter {
         return notes;
       },
       versionNotice: (savedWith, here) => agentVersionNotice('Codex', savedWith, here),
+      pushNotes: (files) =>
+        [movedFolderNote(folder, files, 'push')].filter((note) => note !== null),
     },
   };
 }

@@ -3,7 +3,8 @@ import { pathsOf } from '../shared/detector-system.ts';
 import { bundlePathInside } from '../shared/file-gathering.ts';
 import { GLOBAL_REFUSED, HOME_SCRIPTS_PREFIX, SCRIPT_EXTENSIONS } from './global-paths.ts';
 import { PROJECT_NEVER_SYNCED } from './project-paths.ts';
-import { commandsInSettings, pathWords } from './settings-commands.ts';
+import { pathWords } from '../shared/command-words.ts';
+import { commandsInSettings } from './settings-commands.ts';
 
 export interface HookScriptContext {
   readonly homedir: string;
@@ -74,7 +75,9 @@ export function hookScripts(
     for (const word of pathWords(words)) {
       const expanded = word
         .replace(home, () => context.homedir)
-        .replace(config, () => context.baseDir);
+        .replace(config, () => context.baseDir)
+        // As Git Bash writes it: `/c/Users/a`.
+        .replace(context.platform === 'win32' ? /^\/([A-Za-z])(?=\/)/ : /(?!)/, '$1:');
       if (!path.isAbsolute(expanded)) continue;
       const nativePath = path.normalize(expanded);
       if (!SCRIPT_EXTENSIONS.has(path.extname(nativePath).toLowerCase())) continue;

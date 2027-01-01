@@ -48,10 +48,15 @@ export function isRunsCodePath(pathInPlugin: string): boolean {
   );
 }
 
-/** `skills/<name>/<rest>` → `[name, rest]`, `null` for any other path. */
-function splitSkillsPath(path: string): readonly [string, string] | null {
-  const match = /^skills\/([^/]+)\/(.+)$/.exec(path);
-  return match?.[1] === undefined || match[2] === undefined ? null : [match[1], match[2]];
+/**
+ * `skills/<name>/<rest>`, or a project's `.claude/skills/<name>/<rest>`, → `[folder, name, rest]`;
+ * `null` for any other path.
+ */
+function splitSkillsPath(path: string): readonly [string, string, string] | null {
+  const match = /^((?:\.claude\/)?skills)\/([^/]+)\/(.+)$/.exec(path);
+  return match?.[1] === undefined || match[2] === undefined || match[3] === undefined
+    ? null
+    : [match[1], match[2], match[3]];
 }
 
 /**
@@ -60,7 +65,7 @@ function splitSkillsPath(path: string): readonly [string, string] | null {
  * without case, as Windows and macOS see one folder.
  */
 export function isGeneratedInSkillsPlugin(path: string): boolean {
-  const rest = splitSkillsPath(path)?.[1];
+  const rest = splitSkillsPath(path)?.[2];
   return rest !== undefined && isGeneratedInPlugin(rest);
 }
 
@@ -80,7 +85,7 @@ export interface SkillsPluginFolder {
   readonly name: string;
   /** How Claude Code names it: `<name>@skills-dir`. */
   readonly id: string;
-  /** Its bundle path, e.g. `skills/probe-mod`. */
+  /** Its bundle path, e.g. `skills/probe-mod`, in a project `.claude/skills/probe-mod`. */
   readonly folder: string;
   /** Its files, with paths from the plugin folder (`.claude-plugin/plugin.json`, …). */
   readonly files: readonly CollectedFile[];
@@ -94,22 +99,24 @@ export interface SkillsPluginFolder {
  * folder, named as the first in path order, which the restorer writes first.
  */
 function skillsFolders(files: readonly CollectedFile[]): SkillsPluginFolder[] {
-  const byName = new Map<string, { name: string; files: CollectedFile[] }>();
+  const byName = new Map<string, { root: string; name: string; files: CollectedFile[] }>();
   for (const file of files) {
     const split = splitSkillsPath(file.path);
-    if (split === null || foldedName(split[0]) === 'synced') continue;
-    const [name, rest] = split;
-    const folder = byName.get(foldedName(name)) ?? { name, files: [] };
+    if (split === null || foldedName(split[1]) === 'synced') continue;
+    const [root, name, rest] = split;
+    // One in a project's folder is another one than one of that name in the base folder.
+    const key = `${root}/${foldedName(name)}`;
+    const folder = byName.get(key) ?? { root, name, files: [] };
     if (name < folder.name) folder.name = name;
     folder.files.push({ ...file, path: rest });
-    byName.set(foldedName(name), folder);
+    byName.set(key, folder);
   }
   return [...byName.values()]
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .map(({ name, files: inside }) => ({
+    .map(({ root, name, files: inside }) => ({
       name,
       id: `${name}@${SKILLS_DIR_MARKETPLACE}`,
-      folder: `skills/${name}`,
+      folder: `${root}/${name}`,
       files: inside,
       mod: inside.some((file) => samePluginPath(file.path, PLUGIN_HOOKS)),
     }));

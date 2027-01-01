@@ -1,21 +1,24 @@
-import { readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 
 import { BundlePathSchema, sameBytes } from '@agentnomad/contracts';
 import {
   BACKUP_MARKER,
   createMergeStrategies,
   createPathResolver,
+  INCOMING_MARKER,
   selectMergeStrategy,
   sourceOsOf,
   windowsNameProblem,
   type MergeChoices,
   type PlannedWrite,
+  type WholeSetting,
 } from '@agentnomad/core';
 
 import { freeSuffix, writeFileAtomically } from '../../system/files.ts';
+import { lineEndingsFor } from '../../system/line-endings.ts';
 import { printableLine } from '../../ui/printable.ts';
 import type { CollectedFile, ConflictResolver, RestoreReport } from '../adapter.ts';
-import { extensionOf, foldedName, foldsNames, startsWithShebang } from './bundle-paths.ts';
+import { foldedName, foldsNames, startsWithShebang } from './bundle-paths.ts';
 import { pathsOf } from './detector-system.ts';
 
 /*
@@ -29,25 +32,8 @@ export interface MutableReport {
   written: string[];
   skipped: string[];
   backups: string[];
+  beside?: { path: string; isNew: boolean }[];
   warnings: string[];
-}
-
-/** Scripts that must use LF (a CR breaks the shell) and ones Windows runs with CRLF. */
-const LF_SCRIPTS = new Set(['.sh', '.bash', '.zsh', '.fish', '.py', '.rb', '.pl', '.lua']);
-const CRLF_SCRIPTS = new Set(['.bat', '.cmd']);
-
-/** Line endings of scripts for this OS; every other file stays byte-for-byte. */
-export function lineEndingsFor(
-  platform: NodeJS.Platform,
-  path: string,
-  content: Uint8Array,
-): Uint8Array {
-  const extension = extensionOf(path);
-  const crlf = platform === 'win32' && CRLF_SCRIPTS.has(extension);
-  if (!crlf && !LF_SCRIPTS.has(extension)) return content;
-  const text = new TextDecoder().decode(content);
-  const lf = text.replace(/\r\n/g, '\n');
-  return new TextEncoder().encode(crlf ? lf.replace(/\n/g, '\r\n') : lf);
 }
 
 /**
@@ -71,6 +57,15 @@ export interface FileWriterOptions {
   readonly platform: NodeJS.Platform;
   /** Clock for backup names; injectable for tests. */
   readonly now?: () => Date;
+  /** Settings a merge does not mix (`mcp_servers.*`), as each agent's own data says. */
+  readonly whole?: readonly WholeSetting[];
+  /** Lists a merge puts together (`permissions.deny`). */
+  readonly joined?: readonly string[];
+  /**
+   * A merge reads the file here as a saved copy says it (`Read(~/x)` for `Read(//c/Users/me/x)`), so a
+   * rule written in two ways is one. Not for a file whose keys are paths of this PC.
+   */
+  readonly mergesAsSaved?: boolean;
 }
 
 /** Writes pulled files to this PC; every answer comes from pull's plan step (T61). */
@@ -80,7 +75,11 @@ export function createFileWriter(options: FileWriterOptions) {
     os: sourceOsOf(options.platform),
     homeDir: options.homedir,
   });
-  const strategies = createMergeStrategies(options.now ? { now: options.now } : {});
+  const strategies = createMergeStrategies({
+    ...(options.now && { now: options.now }),
+    ...(options.whole && { whole: options.whole }),
+    ...(options.joined && { joined: options.joined }),
+  });
   /** Settings files are merged by key; which kinds there are is core's (SOLID-07). */
   const mergeChoices: MergeChoices = {
     merges: [strategies.jsonMerge, strategies.tomlMerge],
@@ -147,11 +146,32 @@ export function createFileWriter(options: FileWriterOptions) {
     if (sameForRestore(options.platform, file.path, existing, file.content)) return [];
     const choice = await ask(file.path, { overwriteAllowed: true });
     if (choice === 'skip') return null;
-    return selectMergeStrategy(mergeChoices, choice, file.path).resolve({
-      path: file.path,
-      existing,
-      incoming: content,
-    });
+    const strategy = selectMergeStrategy(mergeChoices, choice, file.path);
+    if (options.mergesAsSaved !== true || !mergeChoices.merges.includes(strategy)) {
+      return strategy.resolve({ path: file.path, existing, incoming: content });
+    }
+    const text = new TextDecoder('utf-8', { ignoreBOM: true }).decode(existing);
+    const asSaved = new TextEncoder().encode(
+      resolver.fromPortableText(resolver.toPortableText(text)),
+    );
+    const writes = strategy.resolve({ path: file.path, existing: asSaved, incoming: content });
+    // What is here already in just these words is not written again.
+    if (writes.some((write) => write.path === file.path && sameBytes(write.content, existing))) {
+      return [];
+    }
+    return writes.map((write) =>
+      write.path.includes(BACKUP_MARKER) ? { ...write, content: existing } : write,
+    );
+  }
+
+  /** Whether a file whose path starts with `start` has this content. */
+  async function hasCopy(start: string, content: Uint8Array): Promise<boolean> {
+    const names = await readdir(path.dirname(start)).catch(() => []);
+    for (const name of names.filter((each) => each.startsWith(path.basename(start)))) {
+      const existing = await readExisting(path.join(path.dirname(start), name));
+      if (existing instanceof Uint8Array && sameBytes(existing, content)) return true;
+    }
+    return false;
   }
 
   /** Writes the planned files next to `nativePath` and records each in the report. */
@@ -163,6 +183,12 @@ export function createFileWriter(options: FileWriterOptions) {
     report: MutableReport,
   ): Promise<void> {
     for (const write of writes) {
+      if (write.path.startsWith(file.path + INCOMING_MARKER)) {
+        // An earlier pull may have put the same copy there.
+        const isNew = !(await hasCopy(nativePath + INCOMING_MARKER, write.content));
+        (report.beside ??= []).push({ path: file.path, isNew });
+        if (!isNew) continue;
+      }
       // Backups and side-by-side copies sit next to the file, with a marker suffix; a
       // name already taken (two pulls in one second) gets a number, never replaced (T45).
       const replacing = write.path === file.path;

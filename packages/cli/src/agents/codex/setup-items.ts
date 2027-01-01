@@ -4,7 +4,16 @@ import { HOME_PREFIX } from '../shared/bundle-paths.ts';
 import { byLabel, ItemBuilder, parsed, partOf, withoutExtension } from '../shared/item-builder.ts';
 import { byDate, CHATS_GROUP } from '../shared/saved-chats.ts';
 import { chatIdOf, chatItem } from './chats.ts';
-import { HOOKS_PATHS, isConfigPath, profileOf } from './codex-config.ts';
+import { pathWords } from '../shared/command-words.ts';
+import { slashes } from '../shared/review.ts';
+import {
+  configIn,
+  HOOKS_PATHS,
+  isConfigPath,
+  profileOf,
+  programsOf,
+  valuesAt,
+} from './codex-config.ts';
 import { CODEX_PATHS as DATA } from './codex-paths.data.ts';
 
 /*
@@ -91,6 +100,20 @@ function splitConfig(file: CollectedFile, to: Builder): void {
           to.add(`terminal/${name}`, basic ? 'basics' : 'look', `${name} (terminal)`, only);
         }));
     if (isSplit) continue;
+    if (key === 'default_permissions' || key === 'permissions') {
+      // Codex refuses profiles without one that counts, and the name of one that is not there.
+      to.add('settings/permissions', 'basics', 'permissions', part({ [key]: value }));
+      continue;
+    }
+    const providers = config['model_providers'];
+    if (key === 'model_provider' && typeof value === 'string' && isJsonObject(providers)) {
+      // The same for the provider it names.
+      const mine = Object.hasOwn(providers, value)
+        ? { model_providers: { [value]: providers[value] } }
+        : {};
+      to.add(`settings/${key}`, 'basics', key, part({ [key]: value, ...mine }));
+      continue;
+    }
     if (key === 'hooks') addHooks(part({ [key]: value }), to);
     else
       to.add(`settings/${key}`, key === 'desktop' ? 'look' : 'basics', key, part({ [key]: value }));
@@ -144,6 +167,26 @@ function addFile(file: CollectedFile, to: Builder): void {
   }
 }
 
+/** What of a setup a thing's settings name: a script they run, or a file they read. */
+function namedBy(item: SetupItem): (path: string) => boolean {
+  const names = item.files.flatMap((file) => {
+    const config = configIn(file) ?? {};
+    return [
+      ...programsOf(file).flatMap(({ words, cwd }) => [
+        ...pathWords(words),
+        ...(cwd === undefined ? [] : words.map((word) => `${cwd}/${word}`)),
+      ]),
+      ...DATA.fileSettings.flatMap(({ setting }) => valuesAt(config, setting)),
+    ].map((name) => slashes(name).replace(/^\.\//, ''));
+  });
+  return (path) => {
+    const inside = path.startsWith(HOME_PREFIX)
+      ? path.slice(HOME_PREFIX.length)
+      : path.replace(/^\.codex\//, '');
+    return names.some((name) => name === inside || name.endsWith(`/${inside}`));
+  };
+}
+
 /** How a Codex setup splits into things; every file goes to at least one. */
 export const CODEX_ITEMS: SetupItems = {
   groups: Object.values(GROUPS),
@@ -159,6 +202,25 @@ export const CODEX_ITEMS: SetupItems = {
       } else if (isConfigPath(file.path)) splitConfig(file, to);
       else addFile(file, to);
     }
+    // A file goes with the settings that name it: one without the other does not work.
+    const isLoose = (item: SetupItem) => item.id.startsWith('files/');
+    const all = to.items();
+    const owners = all
+      .filter((item) => !isLoose(item) && !item.id.startsWith('profiles/'))
+      .map((item) => ({ item, names: namedBy(item) }));
+    const owned = new Set<string>();
+    for (const { id, files: own } of all.filter(
+      (each) => isLoose(each) || /^agents\//.test(each.id),
+    )) {
+      for (const file of own.filter((each) => !isConfigPath(each.path))) {
+        for (const { item, names } of owners.filter((each) => each.item.id !== id)) {
+          if (!names(file.path)) continue;
+          to.add(item.id, item.group as GroupId, item.label, file);
+          if (isLoose({ ...item, id })) owned.add(id);
+        }
+      }
+    }
+    for (const id of owned) to.remove(id);
     return [...to.items().sort(byLabel), ...chats.sort(byDate)];
   },
 };

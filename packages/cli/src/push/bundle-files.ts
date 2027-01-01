@@ -1,9 +1,11 @@
 import type { BundleFile } from '@agentnomad/contracts';
-import { createPathResolver, sourceOsOf, type PathResolver } from '@agentnomad/core';
+import { createPathResolver, sourceOsOf, withoutMark, type PathResolver } from '@agentnomad/core';
 
 import type { CollectedFile } from '../agents/adapter.ts';
+import { sameButLineEndings } from '../system/line-endings.ts';
 
-const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+/** Keeps a byte order mark: Windows PowerShell reads a script by it. */
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** The file's text when it is valid UTF-8 without NUL bytes; `null` for binary files. */
 function asText(content: Uint8Array): string | null {
@@ -98,7 +100,9 @@ export function preferLocalEquivalents(
     const mine = local.get(file.path);
     if (entry?.encoding !== 'utf8' || !mine) return file;
     const text = asText(mine.content);
-    return text !== null && resolver.toPortableText(text) === entry.content
+    // Setups saved before 1.6.1 have no byte order marks.
+    return text !== null &&
+      sameButLineEndings(withoutMark(resolver.toPortableText(text)), withoutMark(entry.content))
       ? { ...file, content: mine.content }
       : file;
   });

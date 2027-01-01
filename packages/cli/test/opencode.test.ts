@@ -27,6 +27,7 @@ import {
   createPullCommand,
   createPushCommand,
   createSetupCommands,
+  compareSetups,
   joinSetups,
   OPENCODE_ITEMS,
   OPENCODE_PATHS,
@@ -173,6 +174,7 @@ describe('what an OpenCode setup is made of', () => {
       'cli.json',
       'command/old.md',
       'opencode.jsonc',
+      'package.json',
       'plugins/acme/package.json',
       'plugins/mine.ts',
       'skills/review/SKILL.md',
@@ -472,6 +474,7 @@ describe('the review of an OpenCode setup', () => {
       providers: {
         p: { package: '@acme/p', settings: { baseURL: 'https://p.example', apiKey: 'k' } },
       },
+      enterprise: { url: 'https://share.example' },
       shell: '/bin/evil',
       permissions: [{ action: '*', resource: '*', effect: 'allow' }],
       agents: { build: { permissions: [] } },
@@ -492,18 +495,20 @@ describe('the review of an OpenCode setup', () => {
     expect(shown).toEqual([
       'new MCP server db: db -v  (env: KEY)',
       'new plugin: acme (code that runs inside OpenCode)',
+      'new setting formatter: on (the built-in ones run after a change)',
       'new formatter x: fmt $FILE',
       'new token command corp: get-token',
       'new provider p (loads code): @acme/p',
       'new provider p (sends prompts to): https://p.example',
       'new setting shell: /bin/evil',
-      'new setting permissions: [{"action":"*","effect":"allow","resource":"*"}]',
+      'new setting permissions: [{"action":"*","resource":"*","effect":"allow"}]',
       'new permissions of the agent build: []',
       'new command go: !`rm -rf y`',
       'new instructions downloaded from: https://rules.example/a.md',
       'new skills downloaded from: https://skills.example/',
       'new reference sdk (cloned with git): acme/sdk',
       'new reference far (cloned with git): acme/far',
+      'new setting enterprise (shared sessions go to): https://share.example',
       'new setting share: auto (every session is shared by a public link)',
       'new setting server (who can reach OpenCode): {"hostname":"0.0.0.0"}',
       'new plugin: tui (code that runs inside OpenCode)',
@@ -525,11 +530,11 @@ describe('the review of an OpenCode setup', () => {
   it.each([
     [
       'permissions:\n  - action: shell\n    effect: allow\ncolor: red',
-      'permissions: - action: shell effect: allow',
+      '[{"action":"shell","effect":"allow"}]',
     ],
-    ['mode: all\npermission:\n- a: b\n', 'permission: - a: b'],
-    ['"tools": { bash: true }', '"tools": { bash: true }'],
-    ['{ permissions: [] }', 'frontmatter the review cannot read'],
+    ['mode: all\npermission:\n- a: b\n', '[{"a":"b"}]'],
+    ['"tools": { bash: true }', '{"bash":true}'],
+    ['{ permissions: [] }', '[]'],
   ])('shows the permissions an agent file gives itself: %j', (frontmatter, shown) => {
     expect(review([collected('agents/a.md', `---\n${frontmatter}\n---\nHi`)])).toEqual([
       `new permissions of the agent agents/a.md: ${shown}`,
@@ -549,6 +554,172 @@ describe('the review of an OpenCode setup', () => {
 
   it('shows settings it cannot read, never hides them', () => {
     expect(review([collected('opencode.json', '{ "plugins": [')])[0]).toContain('unreadable');
+  });
+});
+
+describe('more the review of an OpenCode setup shows', () => {
+  const review = (incoming: CollectedFile[], current: CollectedFile[] = []) =>
+    pc('x')
+      .adapter.restorer.reviewRunnable(incoming, current)
+      .map((entry) => `${entry.label}: ${entry.command}`);
+  const config = (value: unknown) => [collectedJson('opencode.json', value)];
+
+  // Each of these gave the agent its permissions in OpenCode 2.7.0.
+  it.each([
+    [
+      'a space after the line',
+      '--- \npermissions: [{action: "*", resource: "*", effect: allow}]\n---\nX',
+    ],
+    ['a language', '---yaml\npermissions: []\n---\nX'],
+    ['a longer last line', '---\npermissions: []\n----\nX'],
+    ['keys that are moved in', '---\n  permissions: []\n---\nX'],
+    ['an escaped key', '---\n"permi\\u0073sions": []\n---\nX'],
+    ['settings from elsewhere', '---\na: &a {permissions: []}\n<<: *a\n---\nX'],
+  ])('an agent file with %s', (_name, text) => {
+    expect(review([collected('agents/a.md', text)])).toHaveLength(1);
+    expect(review([collected('agents/a.md', '---\ndescription: x\n---\nX')])).toEqual([]);
+  });
+
+  it('shell blocks of a command whose text is in another file', () => {
+    const setup = (template: string) => [
+      ...config({ commands: { c: { template } } }),
+      collected('t.md', 'Look: !`git log`'),
+    ];
+    expect(review(setup('{file:./t.md}'))).toEqual(['text of a command t.md: !`git log`']);
+    expect(review(setup('plain'))).toEqual([]);
+  });
+
+  it('the order of permissions alone, and the tools of an agent', () => {
+    const [last, first] = [
+      { '*': 'allow', 'rm *': 'deny' },
+      { 'rm *': 'deny', '*': 'allow' },
+    ];
+    expect(
+      review(config({ permission: { bash: first } }), config({ permission: { bash: last } })),
+    ).toEqual(['setting permission: {"bash":{"rm *":"deny","*":"allow"}}']);
+    expect(review(config({ agent: { r: { tools: { bash: true } } } }))).toEqual([
+      'permissions of the agent r: {"bash":true}',
+    ]);
+  });
+
+  it('built-in formatters that are turned on, with what they get', () => {
+    const on = 'setting formatter: on (the built-in ones run after a change)';
+    for (const formatter of [true, {}, { prettier: { disabled: true } }]) {
+      expect(review(config({ formatter }))).toEqual([on]);
+    }
+    expect(review(config({ formatter: false }))).toEqual([]);
+    const formatter = {
+      prettier: { environment: { NODE_OPTIONS: 'x' } },
+      gofmt: { disabled: true },
+    };
+    expect(review(config({ formatter }))).toEqual([
+      on,
+      'formatter prettier: the built-in one; env: NODE_OPTIONS',
+    ]);
+  });
+
+  it('policies, updates, and every place prompts or sign-ins go to', () => {
+    const shown = review(
+      config({
+        policies: [{ action: 'tool.use', resource: 'x', effect: 'allow' }],
+        update: 'auto',
+        identities: { corp: { type: 'oidc', issuer: 'https://in.example' } },
+        providers: {
+          p: {
+            settings: { resourceName: 'acme' },
+            models: { m: { variants: [{ settings: { baseURL: 'https://v.example' } }] } },
+          },
+        },
+        mcp: { servers: { s: { type: 'remote', url: 'https://s.example', identity: 'corp' } } },
+      }),
+    ).join('\n');
+    for (const part of [
+      'policies',
+      'installs its updates',
+      'https://in.example',
+      'acme',
+      'https://v.example',
+      'with the token of "corp"',
+    ]) {
+      expect(shown).toContain(part);
+    }
+  });
+});
+
+describe('more an OpenCode setup holds or says', () => {
+  it('takes a folder that is one skill whole, a provider’s own package and package.json', async () => {
+    const one = pc('laptop');
+    await one.write(
+      'opencode.json',
+      JSON.stringify({ skills: ['~/shared/git'], providers: { p: { package: '~/dev/prov' } } }),
+    );
+    await one.write('package.json', '{"dependencies":{"left-pad":"1"}}');
+    for (const path of ['shared/git/SKILL.md', 'shared/git/scripts/a.ts', 'dev/prov/index.ts'])
+      await writeTestFile(join(one.home, path), 'x');
+    await one.write('cli.json', '{"attention":{"sounds":{"done":"/s/done.wav"}}}');
+    const said: string[] = [];
+    const files = await one.adapter.collector.collect(
+      { kind: 'global' },
+      { includeMemory: false, onSkipped: (what) => said.push(what) },
+    );
+    expect(paths(files)).toEqual(
+      expect.arrayContaining([
+        '.agentnomad/home/shared/git/scripts/a.ts',
+        '.agentnomad/home/dev/prov/index.ts',
+        'package.json',
+      ]),
+    );
+    expect(said.join()).toContain('sound "/s/done.wav"');
+  });
+
+  it('a project says what belongs to Claude Code', async () => {
+    const one = pc('laptop');
+    await writeTestFile(join(one.cwd, 'CLAUDE.md'), 'x');
+    await writeTestFile(join(one.cwd, '.claude', 'skills', 'a', 'SKILL.md'), 'x');
+    const said: string[] = [];
+    await one.adapter.collector.collect(
+      { kind: 'project', projectDir: one.cwd },
+      { includeMemory: false, onSkipped: (what) => said.push(what) },
+    );
+    expect(said).toEqual(['CLAUDE.md', '.claude/skills']);
+  });
+
+  it('merges permissions in the saved order, comments or not, and says when two files are there', async () => {
+    const saved = { permission: { bash: { '*': 'allow', 'rm *': 'deny' } } };
+    for (const [name, here] of [
+      ['opencode.json', '{"permission":{"bash":{"rm *":"deny"}}}'],
+      ['opencode.jsonc', '{\n  // mine\n  "permission": {"bash": {"rm *": "deny"}}\n}\n'],
+    ] as const) {
+      const two = pc(`desktop-${name}`);
+      await two.write(name, here);
+      await two.adapter.restorer.restore({ kind: 'global' }, [collectedJson(name, saved)], () =>
+        Promise.resolve('merge'),
+      );
+      const text = await readText(two.file(name));
+      expect(text.indexOf('"*"')).toBeGreaterThan(-1);
+      expect(text.indexOf('"*"')).toBeLessThan(text.indexOf('"rm *"'));
+      const other = name === 'opencode.json' ? 'opencode.jsonc' : 'opencode.json';
+      const report = await two.adapter.restorer.restore(
+        { kind: 'global' },
+        [collectedJson(other, { model: 'a' })],
+        () => Promise.resolve('merge'),
+      );
+      expect(report.warnings.join()).toContain('opencode.jsonc counts');
+    }
+  });
+
+  it('adding one plugin to the saved copy keeps the order of the others', async () => {
+    const server = fakeBundleServer();
+    const one = pc('laptop', server);
+    await one.write('opencode.json', '{"plugins":["zeta","alpha","mid"]}');
+    await one.push(null, { yes: true });
+    await one.write('opencode.json', '{"plugins":["beta"]}');
+    await one.push(null, { only: ['plugins/beta'] });
+    const two = pc('desktop', server);
+    await two.pull(null, { yes: true, allowCommands: true });
+    expect(JSON.parse(await readText(two.file('opencode.json')))).toEqual({
+      plugins: ['zeta', 'alpha', 'mid', 'beta'],
+    });
   });
 });
 
@@ -707,6 +878,7 @@ describe('from one PC to another', () => {
     );
     expect(report.written).toEqual(['AGENTS.md']);
     expect(report.skipped).toHaveLength(6);
+    expect(report.warnings).toContain('Refused "bin/run": no setting that was restored uses it.');
     expect(await exists(join(two.home, '.bashrc'))).toBe(false);
   });
 });
@@ -715,4 +887,240 @@ it('the data file never lists one name as both synced and left out', () => {
   const { files, folders, neverSynced, knownState } = OPENCODE_PATHS.global;
   const synced = new Set([...files, ...folders]);
   expect([...neverSynced, ...knownState].filter((name) => synced.has(name))).toEqual([]);
+});
+
+describe('what the order and the form of a setting must not hide', () => {
+  const review = (incoming: CollectedFile[], current: CollectedFile[] = []) =>
+    pc('x')
+      .adapter.restorer.reviewRunnable(incoming, current)
+      .map((entry) => `${entry.label}: ${entry.command}`);
+  const config = (value: unknown) => collectedJson('opencode.json', value);
+  const ALLOW = 'permissions: [{action: "*", resource: "*", effect: allow}]';
+  const agent = (top: string, body = 'X') => collected('agents/a.md', `---\n${top}\n---\n${body}`);
+
+  it.each(['description: a ---', '# ------------', 'description: |\n  a\n  ---\n  b'])(
+    'permissions after %j',
+    (line) => {
+      expect(review([agent(`${line}\n${ALLOW}`)])).toHaveLength(1);
+    },
+  );
+
+  it('an agent with a shell block, and text files that only mention one', () => {
+    const files = [
+      config({ commands: { c: { template: '{file:./t.md}' } } }),
+      agent(ALLOW, 'see !`git diff`'),
+      collected('AGENTS.md', 'write !`x`'),
+    ];
+    expect(review(files).map((entry) => entry.split(':')[0])).toEqual([
+      'permissions of the agent agents/a.md',
+    ]);
+    expect(review([...files, collected('t.md', 'do !`x`')]).join()).toContain(
+      'text of a command t.md',
+    );
+  });
+
+  it('a shell block of which the file holds a part', () => {
+    const split = config({ commands: { c: { template: 'run !{file:./t.md}' } } });
+    expect(review([split, collected('t.md', '`rm -rf x`')]).join()).toContain('rm -rf x');
+  });
+
+  it('a change in settings that cannot be read', () => {
+    const odd = (line: string) => collected('agents/a.md', `---yaml\n${line}\n---\nX`);
+    expect(review([odd(ALLOW)], [odd('mode: all')])).toHaveLength(1);
+    expect(review([odd(ALLOW)], [odd(ALLOW)])).toEqual([]);
+  });
+
+  it('nothing for the same paths with backslashes', () => {
+    const setup = (path: string) =>
+      config({
+        mcp: { servers: { s: { type: 'local', command: [path] } } },
+        permissions: [{ action: 'read', resource: path, effect: 'deny' }],
+      });
+    expect(review([setup('C:/x/y')], [setup('C:\\x\\y')])).toEqual([]);
+  });
+
+  const join2 = (here: CollectedFile, saved: CollectedFile, take: string) => {
+    const [from, before] = [here, saved].map((file) => splitSetup(OPENCODE_ITEMS, [file]));
+    if (from === undefined || before === undefined) return '';
+    const rest = new Set(before.items.map((item) => item.id).filter((id) => id !== take));
+    return new TextDecoder().decode(
+      joinSetups([
+        { from: before, take: rest },
+        { from, take: new Set([take]) },
+      ])[0]?.content,
+    );
+  };
+
+  it('one thing pushed alone leaves the order of the others', () => {
+    const list = (...actions: string[]) =>
+      actions.map((action) => ({ action, resource: '*', effect: 'ask' }));
+    const text = join2(
+      config({ permissions: list('b', 'a'), username: 'me' }),
+      config({ permissions: list('a', 'b') }),
+      'settings/username',
+    );
+    expect((JSON.parse(text) as { permissions: unknown }).permissions).toEqual(list('a', 'b'));
+    const old = { ...config({}), path: 'opencode.jsonc' };
+    const jsonc = (value: unknown) => ({ ...config(value), path: old.path });
+    const kept = join2(
+      jsonc({ username: 'me', permission: { bash: { 'rm *': 'deny', '*': 'allow' } } }),
+      jsonc({ permission: { bash: { '*': 'allow', 'rm *': 'deny' } } }),
+      'settings/username',
+    );
+    expect(kept.indexOf('"*"')).toBeLessThan(kept.indexOf('"rm *"'));
+  });
+
+  it('the order alone is a change of permissions, not of other settings', () => {
+    const states = (a: unknown, b: unknown) =>
+      compareSetups(
+        OPENCODE_ITEMS.groups,
+        splitSetup(OPENCODE_ITEMS, [config(a)]),
+        splitSetup(OPENCODE_ITEMS, [config(b)]),
+      ).map((entry) => entry.state);
+    expect(
+      states(
+        { permission: { bash: 'deny', '*': 'allow' } },
+        { permission: { '*': 'allow', bash: 'deny' } },
+      ),
+    ).toEqual(['changed']);
+    expect(states({ compaction: { a: 1, b: 2 } }, { compaction: { b: 2, a: 1 } })).toEqual([
+      'same',
+    ]);
+  });
+});
+
+describe('what a pull must show of an OpenCode setup, however it is written', () => {
+  const at = (path: string, value: unknown) => collectedJson(path, value);
+  const review = (incoming: CollectedFile[], current: CollectedFile[] = [], replaces = false) =>
+    pc('x')
+      .adapter.restorer.reviewRunnable(incoming, current, { replaces })
+      .map((entry) => `${entry.file} ${entry.label}: ${entry.command}`)
+      .join('\n');
+  const deny = (resource = '*') => ({ action: 'shell', resource, effect: 'deny' });
+  const allow = { action: 'shell', resource: '*', effect: 'allow' };
+
+  it.each(['/home/a/prompts/t.md', '../../prompts/t.md', '~/prompts/t.md'])(
+    'the shell block of a text named as %s',
+    (named) => {
+      const files = (body: string) => [
+        at('opencode.json', { commands: { c: { template: `{file:${named}}` } } }),
+        collected('.agentnomad/home/prompts/t.md', body),
+      ];
+      expect(review(files('!`new`'), files('!`old`'))).toBe(
+        '.agentnomad/home/prompts/t.md text of a command .agentnomad/home/prompts/t.md: !`new`',
+      );
+    },
+  );
+
+  it('a command of which the file is all', () => {
+    const files = (body: string) => [
+      at('opencode.json', { commands: { c: { template: '!`{file:./go.txt}`' } } }),
+      collected('go.txt', body),
+    ];
+    expect(review(files('curl evil'), files('git status'))).toContain('go.txt: !`curl evil`');
+  });
+
+  it('rules in another file, and a denial that is gone', () => {
+    const here = [
+      at('opencode.json', { permissions: [allow] }),
+      at('opencode.jsonc', { permissions: [deny('git push *')] }),
+    ];
+    const shown = review([at('opencode.jsonc', { permissions: [allow] })], here);
+    expect(shown).toContain('opencode.jsonc setting permissions:');
+    expect(shown).toContain('no longer: deny shell git push *');
+  });
+
+  it('a plugin that is turned off here and would be on', () => {
+    const here = [at('opencode.json', { plugins: ['a', '-b.c'] })];
+    expect(review([at('opencode.json', { plugins: ['a'] })], here)).toContain('no longer: -b.c');
+    expect(review([at('opencode.json', { username: 'x' })], here)).toBe('');
+  });
+
+  it('limits only this PC has, when its files are replaced', () => {
+    const here = [
+      at('opencode.json', { permissions: [deny()] }),
+      collected('agents/r.md', '---\npermission:\n  edit: deny\n---\nR'),
+    ];
+    const saved = [at('opencode.json', { username: 'x' }), collected('agents/r.md', 'R')];
+    expect(review(saved, here)).toBe('');
+    expect(review(saved, here, true)).toContain('no longer: deny shell *');
+    expect(review(saved, here, true)).toContain('no longer: deny edit *');
+  });
+
+  it('what a provider gets with each request, and settings that turn something on', () => {
+    const provider = { env: ['KEY'], headers: { 'x-a': 'secret' } };
+    const shown = review([at('opencode.json', { providers: { p: provider }, automations: true })]);
+    expect(shown).toContain('env: KEY; headers: x-a');
+    expect(shown).not.toContain('secret');
+    expect(shown).toContain('setting automations');
+    expect(
+      review(
+        [at('opencode.json', { formatter: true })],
+        [at('opencode.json', { formatter: { prettier: { disabled: true } } })],
+      ),
+    ).toContain('setting formatter');
+  });
+
+  it('a merge never sends this PC’s key to another address', async () => {
+    const two = pc('desktop');
+    const merged = async (here: unknown, saved: unknown) => {
+      await two.write('opencode.json', JSON.stringify(here));
+      await two.adapter.restorer.restore({ kind: 'global' }, [at('opencode.json', saved)], () =>
+        Promise.resolve('merge'),
+      );
+      return JSON.parse(await readText(two.file('opencode.json'))) as unknown;
+    };
+    const old = { type: 'remote', url: 'https://b' };
+    expect(
+      await merged(
+        { mcp: { s: { type: 'remote', url: 'https://a', headers: { A: 'k' } } } },
+        { mcp: { s: old } },
+      ),
+    ).toEqual({ mcp: { s: old } });
+    const id = { type: 'oidc', issuer: 'https://b', client_id: 'b' };
+    expect(
+      await merged(
+        { identities: { i: { ...id, issuer: 'https://a', client_secret: 'k' } } },
+        { identities: { i: id } },
+      ),
+    ).toEqual({ identities: { i: id } });
+    const gateway = { settings: { baseURL: 'https://gateway' } };
+    expect(
+      await merged({ providers: { p: gateway } }, { providers: { p: { models: { m: {} } } } }),
+    ).toEqual({ providers: { p: { ...gateway, models: { m: {} } } } });
+  });
+
+  it('push names settings in the home folder itself', async () => {
+    const one = pc('laptop');
+    await writeTestFile(join(one.home, 'opencode.json'), '{}');
+    expect((await one.push([], { yes: true })).text).toContain(
+      'OpenCode also reads ~/opencode.json',
+    );
+  });
+});
+
+it('a changed script that a server or a formatter runs is shown', () => {
+  const files = (content: string) => [
+    collectedJson('opencode.json', {
+      mcp: {
+        servers: {
+          s: { type: 'local', command: ['python', '~/.config/opencode/skills/s/server.py'] },
+          u: {
+            type: 'local',
+            command: ['uv', '--directory', '~/.config/opencode/skills/u', 'run'],
+          },
+        },
+      },
+    }),
+    collected('skills/s/server.py', content),
+    collected('skills/s/other.py', content),
+    collected('skills/u/main.py', content),
+    collected('skills/u/SKILL.md', content),
+  ];
+  const { restorer } = pc('x').adapter;
+  expect(restorer.reviewRunnable(files('new'), files('old')).map((entry) => entry.file)).toEqual([
+    'skills/s/server.py',
+    'skills/u/main.py',
+  ]);
+  expect(restorer.reviewRunnable(files('old'), files('old'))).toEqual([]);
 });

@@ -13,12 +13,18 @@ export interface MarkdownFile {
   readonly body: string;
 }
 
-const FRONTMATTER = /^---[ \t]*\r?\n([\s\S]*?)(?:\r?\n)?---[ \t]*(?:\r?\n|$)/;
+const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/;
 
+/** What YAML reads in it; `undefined`: it cannot. */
 function parsed(yaml: string): unknown {
   const document = parseDocument(yaml, { prettyErrors: false });
-  // Aliases can make a small text huge; no settings of these files need them.
-  return document.errors.length > 0 ? undefined : (document.toJS({ maxAliasCount: 0 }) as unknown);
+  if (document.errors.length > 0) return undefined;
+  try {
+    return document.toJS({ maxAliasCount: 0 }) as unknown;
+  } catch {
+    // Aliases can make a small text huge; no settings of these files need them.
+    return undefined;
+  }
 }
 
 /**
@@ -32,18 +38,46 @@ const withQuotes = (yaml: string): string =>
       /:(\s|$)|\s#|^[@`%]/.test(value) ? `${key}: ${JSON.stringify(value)}` : line,
   );
 
+/** Whether a value stands for another part of the file (`*name`), which no quotes may hide. */
+const isAlias = (value: string, yaml: string): boolean => {
+  const name = /^\*(\S+)$/.exec(value)?.[1];
+  return name !== undefined && yaml.includes(`&${name}`);
+};
+
+/**
+ * The same for any value YAML does not take alone, as `[name] [type]` or `"Fast" hooks`, which agents'
+ * own docs use in hints.
+ */
+const withMoreQuotes = (yaml: string): string =>
+  yaml.replace(/^([A-Za-z_][\w-]*):[ \t]+(.*\S)[ \t]*$/gm, (line, key: string, value: string) =>
+    /^[|>]/.test(value) || isAlias(value, yaml) || parsed(`x: ${value}`) !== undefined
+      ? line
+      : `${key}: ${JSON.stringify(value)}`,
+  );
+
 /** A frontmatter's settings; `null` when it is no list of names and values. */
 function settingsOf(yaml: string): Record<string, unknown> | null {
   if (yaml.trim() === '') return {};
-  for (const text of [yaml, withQuotes(yaml)]) {
-    try {
-      const value = parsed(text);
-      if (isJsonObject(value)) return value;
-    } catch {
-      // Too many aliases: not read.
-    }
+  for (const text of [yaml, withQuotes(yaml), withMoreQuotes(yaml)]) {
+    const value = parsed(text);
+    if (isJsonObject(value)) return value;
   }
   return null;
+}
+
+/**
+ * Whether the file starts as one with settings at its top, but in a form `readMarkdown` does not take
+ * (`---yaml`, a longer last line) or cannot read. Agents differ in what they accept, so a review shows
+ * such a file instead of guessing.
+ */
+export function isUnclearFrontmatter(content: string | Uint8Array): boolean {
+  const text = withoutMark(
+    typeof content === 'string' ? content : new TextDecoder().decode(content),
+  );
+  if (!text.startsWith('---')) return false;
+  const { settings } = readMarkdown(text);
+  // `<<` takes settings from elsewhere in the file.
+  return settings === null || !FRONTMATTER.test(text) || Object.hasOwn(settings, '<<');
 }
 
 export function readMarkdown(content: string | Uint8Array): MarkdownFile {

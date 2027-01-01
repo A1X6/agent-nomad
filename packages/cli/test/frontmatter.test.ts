@@ -22,9 +22,31 @@ describe('the settings at the top of a Markdown file', () => {
     ).toEqual({ description: 'Use when: x # y', n: 8, list: ['a', 'b'], on: true });
   });
 
+  // Claude Code's and OpenCode's docs write hints this way, without quotes.
+  it('takes a value that is only part of it a list or in quotes, as it is written', () => {
+    const file =
+      '---\nargument-hint: [issue] [branch]\ndescription: "Fast" hooks\nlist: [a, b]\nbold: **x**\n---\nx';
+    expect(readMarkdown(file).settings).toEqual({
+      'argument-hint': '[issue] [branch]',
+      description: '"Fast" hooks',
+      list: ['a', 'b'],
+      bold: '**x**',
+    });
+  });
+
+  it('ends at a line of its own, not at a --- inside one', () => {
+    const settings = (top: string) => readMarkdown(`---\n${top}\nsteps: 2\n---\nx`).settings;
+    expect(settings('description: a ---')).toEqual({ description: 'a ---', steps: 2 });
+    expect(settings('# ------------')).toEqual({ steps: 2 });
+    expect(settings('description: |\n  a\n  ---\n  b')).toEqual({
+      description: 'a\n---\nb\n',
+      steps: 2,
+    });
+  });
+
   it('says when settings cannot be read, and never unfolds aliases', () => {
     expect(readMarkdown('---\n- a\n---\nx').settings).toBeNull();
-    expect(readMarkdown('---\na: [\n---\nx').settings).toBeNull();
+    expect(readMarkdown('---\na: [x,\n  y\n---\nx').settings).toBeNull();
     expect(readMarkdown('---\na: &x [1]\nb: *x\n---\nx').settings).toBeNull();
   });
 

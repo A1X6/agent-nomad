@@ -22,6 +22,7 @@ import type { ProgramCli } from '../shared/program-cli.ts';
 import { hasSkippedName, LOCAL_MARKETPLACES_PREFIX, SKIPPED_NAMES } from './global-paths.ts';
 import {
   askPluginFolders,
+  declaresCode,
   pluginFolderChange,
   type PluginFolderToReview,
   type PluginValidator,
@@ -276,22 +277,32 @@ export interface LocalMarketplacePlan {
   restore(onConflict: ConflictResolver): Promise<RestoreReport>;
 }
 
+const CATALOG = '.claude-plugin/marketplace.json';
+const CatalogSchema = z.looseObject({
+  metadata: z.looseObject({ pluginRoot: z.string().optional() }).optional(),
+  plugins: z.array(z.looseObject({ name: z.string(), source: z.unknown() })),
+});
+
+/** What a marketplace's catalog says of plugin `id`, and where plugins with a bare name are. */
+function catalogEntryOf(files: readonly CollectedFile[], id: string) {
+  const file = files.find((each) => each.path === CATALOG);
+  const catalog =
+    file === undefined ? null : valueOrNull(parseJsonWith(CatalogSchema, file.content));
+  const entry = catalog?.plugins.find((plugin) => plugin.name === id.split('@')[0]);
+  return entry === undefined ? null : { entry, root: catalog?.metadata?.pluginRoot };
+}
+
 /** The folder of plugin `id` in a marketplace's files, from its catalog; `null`: not there. */
 function pluginFolderOf(files: readonly CollectedFile[], id: string): string | null {
-  const catalog = files.find((file) => file.path === '.claude-plugin/marketplace.json');
-  const plugins = catalog
-    ? valueOrNull(
-        parseJsonWith(
-          z.looseObject({
-            plugins: z.array(z.looseObject({ name: z.string(), source: z.unknown() })),
-          }),
-          catalog.content,
-        ),
-      )?.plugins
-    : undefined;
-  const source = plugins?.find((plugin) => plugin.name === id.split('@')[0])?.source;
-  if (typeof source !== 'string' || !source.startsWith('./')) return null;
-  const parts = source.split('/').filter((part) => part !== '' && part !== '.');
+  const found = catalogEntryOf(files, id);
+  const source = found?.entry.source;
+  if (typeof source !== 'string') return null;
+  // A bare name is a folder in `metadata.pluginRoot` (marketplace reference, 2.1.358).
+  const isBare = found?.root !== undefined && !/^\.|\//.test(source);
+  if (!isBare && source !== '.' && !source.startsWith('./')) return null;
+  const parts = (isBare ? `${found.root ?? ''}/${source}` : source)
+    .split('/')
+    .filter((part) => part !== '' && part !== '.');
   return parts.includes('..') ? null : parts.join('/');
 }
 
@@ -563,9 +574,22 @@ export async function planLocalMarketplaces(
         id: plugin.id,
         folder: printableLine(at === '' ? marketplace.dir : path.join(marketplace.dir, at)),
         files: filesUnder(marketplace.files, at),
+        manifest: catalogEntryOf(marketplace.files, plugin.id)?.entry,
       };
       if (folder.files.length === 0) continue;
-      const change = await pluginFolderChange(path.join(marketplace.dir, ...at.split('/')), folder);
+      const catalog = marketplace.files.find((file) => file.path === CATALOG);
+      const catalogHere = await readFile(
+        path.join(marketplace.dir, ...CATALOG.split('/')),
+        'utf8',
+      ).catch(() => null);
+      // The catalog can give a plugin hooks and servers without a change in its folder.
+      const isSaidAnew =
+        declaresCode(folder.manifest) &&
+        catalog !== undefined &&
+        catalogHere !== new TextDecoder().decode(catalog.content);
+      const change =
+        (await pluginFolderChange(path.join(marketplace.dir, ...at.split('/')), folder)) ??
+        (isSaidAnew ? ('changed' as const) : null);
       if (change !== null) folders.push({ folder, change, market, at });
     }
   }
