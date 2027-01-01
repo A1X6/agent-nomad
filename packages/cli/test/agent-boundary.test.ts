@@ -115,6 +115,7 @@ function exampleAdapter(home: string, seen: Seen): AgentAdapter {
       },
     ],
     restorer: {
+      merged: (files) => files,
       reviewRunnable: (files, current) =>
         files
           .filter((file) => file.path.startsWith('hooks/'))

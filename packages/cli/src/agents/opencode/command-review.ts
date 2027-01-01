@@ -3,6 +3,7 @@ import {
   RESERVED_DIR,
   type CollectedFile,
   type ReviewedEntry,
+  type ReviewOptions,
   type RunnableEntry,
 } from '../adapter.ts';
 import { HOME_PREFIX } from '../shared/bundle-paths.ts';
@@ -465,7 +466,7 @@ const isOffSwitch = (each: unknown) => typeof each === 'string' && each.startsWi
 export const reviewRunnable = (
   incoming: readonly CollectedFile[],
   current: readonly CollectedFile[],
-  { replaces } = { replaces: false },
+  { replaces, merged = incoming }: ReviewOptions = { replaces: false },
 ): ReviewedEntry[] => {
   const words = [...incoming, ...current].flatMap(startedWords);
   const listed = (files: readonly CollectedFile[]) => {
@@ -488,7 +489,7 @@ export const reviewRunnable = (
     ];
   };
   return [
-    ...newOrChanged(listed(incoming), listed(current), (label) => LIST_LABELS.test(label)),
+    ...newOrChanged(listed(merged), listed(current), (label) => LIST_LABELS.test(label)),
     ...lostLimits(incoming, current, limitsOf, replaces),
   ];
 };

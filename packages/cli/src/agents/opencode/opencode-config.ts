@@ -147,7 +147,7 @@ export const localReferences = (config: Record<string, unknown>): string[] =>
 /** The programs the settings start, each as its words: MCP servers, formatters and the like. */
 export function programsIn(
   config: Record<string, unknown>,
-): { readonly what: string; readonly words: readonly string[] }[] {
+): { readonly what: string; readonly words: readonly string[]; readonly cwd?: string }[] {
   const wordsOf = (item: unknown): readonly string[] => {
     const command = isJsonObject(item) ? item['command'] : undefined;
     return typeof command === 'string' ? command.split(/\s+/) : strings(command);
@@ -161,6 +161,7 @@ export function programsIn(
     ...mcpServersIn(config).map(({ name, server }) => ({
       what: `MCP server ${name}`,
       words: wordsOf(server),
+      ...(isJsonObject(server) && typeof server['cwd'] === 'string' && { cwd: server['cwd'] }),
     })),
     ...named('formatter', 'formatter'),
     ...named('language server', 'lsp'),

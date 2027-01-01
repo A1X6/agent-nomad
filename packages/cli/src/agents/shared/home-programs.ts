@@ -40,7 +40,12 @@ export const homeProgramReason = (shown: string): string =>
  * `saved`: the setup's bundle paths; `folder`: where a setup of this kind is.
  */
 export async function nameHomePrograms(
-  programs: readonly { readonly what: string; readonly words: readonly string[] }[],
+  programs: readonly {
+    readonly what: string;
+    readonly words: readonly string[];
+    /** The folder it starts in, where the setting says one. */
+    readonly cwd?: string | undefined;
+  }[],
   setup: {
     readonly homedir: string;
     readonly platform: NodeJS.Platform;
@@ -51,8 +56,9 @@ export async function nameHomePrograms(
   onSkipped: (what: string, reason: string) => void,
 ): Promise<void> {
   const path = pathsOf(setup.platform);
-  for (const { what, words } of programs) {
-    for (const { native, shown } of await homeFilesIn(words, setup)) {
+  for (const { what, words, cwd } of programs) {
+    const all = [...words, ...(cwd === undefined ? [] : words.map((word) => `${cwd}/${word}`))];
+    for (const { native, shown } of await homeFilesIn(all, setup)) {
       const inside = bundlePathInside(path, setup.folder, native);
       const inHome = bundlePathInside(path, setup.homedir, native);
       // One in the project is there on the other PC too.

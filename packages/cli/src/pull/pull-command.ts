@@ -116,7 +116,11 @@ interface Prepared {
   readonly current: readonly CollectedFile[];
   /** The user declined commands it holds, so they were left out. */
   readonly declined: boolean;
+  /** What only a file here says, by its path: gone when the file is replaced. */
+  readonly removed: ReadonlyMap<string, readonly string[]>;
 }
+
+const differs = (path: string) => `${printableLine(path)} already exists here and is different.`;
 
 /** One setup the plan will restore, with every answer the restore needs (T59). */
 export interface PlannedRestore {
@@ -296,25 +300,22 @@ export function createPullPlanner(deps: PullDeps) {
       const answer = fixed();
       if (answer !== undefined)
         return answer === 'overwrite' && !question.overwriteAllowed ? 'merge' : answer;
-      const chosen: ConflictAnswer = await prompter.select(
-        question.message ?? `${printableLine(path)} already exists here and is different.`,
-        [
-          {
-            value: 'merge',
-            label: 'Merge',
-            hint: 'JSON: combine keys; other files: keep yours, add theirs next to it',
-          },
-          ...(question.overwriteAllowed
-            ? [{ value: 'overwrite' as const, label: 'Overwrite', hint: 'a backup is kept' }]
-            : []),
-          { value: 'skip', label: 'Skip', hint: 'leave it as it is' },
-          { value: 'merge-all', label: 'Merge all remaining files' },
-          ...(question.overwriteAllowed
-            ? [{ value: 'overwrite-all' as const, label: 'Overwrite all remaining files' }]
-            : []),
-          { value: 'skip-all', label: 'Skip all remaining files' },
-        ],
-      );
+      const chosen: ConflictAnswer = await prompter.select(question.message ?? differs(path), [
+        {
+          value: 'merge',
+          label: 'Merge',
+          hint: 'JSON: combine keys; other files: keep yours, add theirs next to it',
+        },
+        ...(question.overwriteAllowed
+          ? [{ value: 'overwrite' as const, label: 'Overwrite', hint: 'a backup is kept' }]
+          : []),
+        { value: 'skip', label: 'Skip', hint: 'leave it as it is' },
+        { value: 'merge-all', label: 'Merge all remaining files' },
+        ...(question.overwriteAllowed
+          ? [{ value: 'overwrite-all' as const, label: 'Overwrite all remaining files' }]
+          : []),
+        { value: 'skip-all', label: 'Skip all remaining files' },
+      ]);
       if (chosen === 'merge-all' || chosen === 'overwrite-all' || chosen === 'skip-all') {
         sticky = FOR_ALL[chosen];
         return sticky;
@@ -435,9 +436,22 @@ export function createPullPlanner(deps: PullDeps) {
     // Both as a saved copy says them: a path of this PC may be written in several ways.
     const asSaved = (from: readonly CollectedFile[]) =>
       fromBundleFiles(toBundleFiles(from, resolver), resolver);
-    const review = adapter.restorer.reviewRunnable(asSaved(files), asSaved(current), {
+    const [incoming, here] = [asSaved(files), asSaved(current)];
+    // Known to be merged: then only what the merge changes here counts.
+    const isMerge = options.conflict === 'merge' || (options.yes && options.conflict === undefined);
+    const review = adapter.restorer.reviewRunnable(incoming, here, {
       replaces: options.conflict === 'overwrite',
+      ...(isMerge && { merged: adapter.restorer.merged(incoming, here) }),
     });
+    /** What only each file here says, which is gone when it is replaced: said in its question. */
+    const shown = new Set(review.map((entry) => `${entry.file} ${entry.removes ?? ''}`));
+    const removed = new Map<string, string[]>();
+    for (const { file, removes } of adapter.restorer.reviewRunnable(incoming, here, {
+      replaces: true,
+    })) {
+      if (removes === undefined || shown.has(`${file} ${removes}`)) continue;
+      removed.set(file, [...(removed.get(file) ?? []), removes]);
+    }
     let declined = false;
     if (review.length > 0) {
       reporter.info(
@@ -463,17 +477,25 @@ export function createPullPlanner(deps: PullDeps) {
       }
     }
 
-    return { adapter, setup, bundle, revision, target, files, current, declined, picked };
+    return { adapter, setup, bundle, revision, target, files, current, declined, picked, removed };
   }
 
   /** The answer for each file that is here and differs, as the agent's restorer lists them. */
   async function answerConflicts(
-    { adapter, files, current }: Prepared,
+    { adapter, files, current, removed }: Prepared,
     ask: ConflictResolver,
   ): Promise<Map<string, ConflictChoice>> {
     const answers = new Map<string, ConflictChoice>();
     for (const conflict of adapter.restorer.conflicts(files, current)) {
-      answers.set(conflict.path, await ask(conflict.path, conflict.question));
+      const gone = removed.get(conflict.path) ?? [];
+      const question =
+        gone.length === 0
+          ? conflict.question
+          : {
+              ...conflict.question,
+              message: `${conflict.question.message ?? differs(conflict.path)} Overwriting it removes: ${gone.map(printableLine).join(', ')}.`,
+            };
+      answers.set(conflict.path, await ask(conflict.path, question));
     }
     return answers;
   }

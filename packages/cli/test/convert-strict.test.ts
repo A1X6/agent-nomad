@@ -787,3 +787,21 @@ describe('one name in two OpenCode settings files', () => {
     expect(stays).toContain('takes its place');
   });
 });
+
+it('a document CLAUDE.md imports already is not imported twice', () => {
+  const setup = [
+    collected('CLAUDE.md', 'Be brief. @notes/style.md and @~/other.md'),
+    collected('notes/style.md', 'style'),
+    collected('.agentnomad/home/other.md', 'other'),
+  ];
+  const back = convert(convert(setup, C2O).files, O2C).files;
+  expect(paths(back).sort()).toEqual(paths(setup).sort());
+});
+
+it('files a person denies in two ways keep the wider one', () => {
+  const two = [opencode('read | .env | deny', 'read | */.env | deny')];
+  expect(settings(convert(two, O2C).files)['deny']).toEqual(['Read(.env)', 'Read(//**/.env)']);
+  // As a conversion writes it, it is the project's again.
+  const back = convert(convert([claude({ deny: ['Read(.env)'] })], C2O).files, O2C).files;
+  expect(settings(back)['deny']).not.toContain('Read(//**/.env)');
+});

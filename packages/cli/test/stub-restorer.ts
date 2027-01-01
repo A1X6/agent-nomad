@@ -7,6 +7,7 @@ import type { Restorer } from '../src/agents/adapter.ts';
 export function stubRestorer(restore?: Restorer['restore']): Restorer {
   return {
     reviewRunnable: () => [],
+    merged: (files) => files,
     isRedirectVariable: () => false,
     conflicts: () => [],
     restore:
