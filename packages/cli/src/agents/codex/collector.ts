@@ -136,9 +136,10 @@ export function createCodexCollector(context: CollectorOptions): Collector {
       const all = uniqueByPath([...saved, ...elsewhere]);
       if (options.onSkipped) {
         const programs = all.flatMap((file) =>
-          programsOf(file).map(({ path: keys, words }) => ({
+          programsOf(file).map(({ path: keys, words, cwd }) => ({
             what: keys.slice(0, 2).join(' '),
             words,
+            cwd,
           })),
         );
         const folder = target.kind === 'global' ? context.baseDir : target.projectDir;

@@ -542,3 +542,15 @@ describe('a file that differs here, and the pushes after it', { timeout: 30_000 
     },
   );
 });
+
+it('the question about a file says what overwriting it removes', async () => {
+  const server = fakeBundleServer();
+  const [one, two] = [pc('one', server), pc('two', server)];
+  await one.writeJson('settings.json', { theme: 'dark' });
+  await one.push([], { yes: true });
+  await two.writeJson('settings.json', { permissions: { deny: ['Read(.env)'] } });
+  const { asked } = await two.pull(['skip']);
+  expect(asked.join('\n')).toContain(
+    'settings.json already exists here and is different. Overwriting it removes: deny Read(.env).',
+  );
+});

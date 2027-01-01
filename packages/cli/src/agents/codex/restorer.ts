@@ -105,6 +105,7 @@ export function createCodexRestorer(options: PlaceContext & FileWriterOptions): 
   }
 
   return {
+    merged: writer.merged,
     reviewRunnable: (incoming, current, how) => reviewRunnable(incoming, current, options, how),
     isRedirectVariable,
 

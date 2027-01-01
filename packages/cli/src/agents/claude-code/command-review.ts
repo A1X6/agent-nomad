@@ -10,7 +10,7 @@ import {
   isJsonObject,
   settingsObject,
 } from '../../system/json.ts';
-import type { CollectedFile, ReviewedEntry, RunnableEntry } from '../adapter.ts';
+import type { CollectedFile, ReviewedEntry, ReviewOptions, RunnableEntry } from '../adapter.ts';
 import { MCP_FILES, SETTINGS_FILES } from './env-files.ts';
 import {
   canRun,
@@ -436,7 +436,7 @@ function scriptsRun(incoming: readonly CollectedFile[], runs: readonly (readonly
   );
 }
 
-/** What a settings file denies or asks about; a merge puts these lists together, so `has` is empty. */
+/** What a settings file denies or asks about, which a merge puts together, and its hooks. */
 function deniedIn(file: CollectedFile) {
   const json = SETTINGS_FILES.has(file.path) ? parse(file) : null;
   const permissions = isJsonObject(json?.['permissions']) ? json['permissions'] : {};
@@ -448,7 +448,13 @@ function deniedIn(file: CollectedFile) {
   );
   // A sandbox that is there in any form is shown as a change of it.
   if (json?.['sandbox'] !== undefined) limits.push({ setting: 'settings', text: 'sandbox' });
-  return { has: new Set<string>(), limits };
+  // A merge replaces the hooks of an event, so one that only this PC has goes.
+  const hooks = isJsonObject(json?.['hooks']) ? json['hooks'] : {};
+  for (const item of hookItems(hooks)) {
+    const shown = 'hook' in item ? hookText(item.hook) : null;
+    if (shown !== null) limits.push({ setting: `hooks ${item.event ?? ''}`, text: shown.text });
+  }
+  return { has: new Set(Object.keys(hooks).map((event) => `hooks ${event}`)), limits };
 }
 
 /**
@@ -460,10 +466,10 @@ function deniedIn(file: CollectedFile) {
 export function reviewRunnable(
   incoming: readonly CollectedFile[],
   current: readonly CollectedFile[],
-  { replaces } = { replaces: false },
+  { replaces, merged = incoming }: ReviewOptions = { replaces: false },
 ): ReviewedEntry[] {
   const here = runnableEntries(current);
-  const entries = runnableEntries(incoming);
+  const entries = runnableEntries(merged);
   const commands = newOrChanged(entries, here, (label) => LIST_LABELS.test(label));
   const currentByPath = new Map(current.map((file) => [file.path, file]));
 

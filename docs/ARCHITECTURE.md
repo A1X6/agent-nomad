@@ -337,8 +337,12 @@ left as it is and the setup counts as not done.
   side wins), other text files are kept and the incoming copy is saved next to them. A list or table
   that would lose something only this PC has is backed up first, and what Claude Code denies or asks
   about (`joinedLists`) is put together instead. The review names limits that go
-  (`lostLimits` in `agents/shared/review.ts`): OpenCode's denials, plugin switches and turned-off
-  providers, and with `--overwrite` Claude Code's denials too. A JSON
+  (`lostLimits` in `agents/shared/review.ts`): a hook of Claude Code or Codex that only this PC has
+  when the saved hooks of its event take its place, OpenCode's denials, plugin switches and
+  turned-off providers, and with `--overwrite` all that only the file here denies or asks about. The
+  question about a single file says what overwriting it removes. A pull known to merge (`--yes`,
+  `--merge`) reviews the files as they are after the merge (`Restorer.merged`), so what this PC added
+  to a server is no change. A JSON
   file holding a number JSON cannot keep (past the safe integer range, or too large for a
   double, such as `1e400`) is kept side by side too.
 - `--yes` never accepts new commands, plugin reinstalls or npm installs; `--allow-commands`

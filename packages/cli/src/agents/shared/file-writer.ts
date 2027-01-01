@@ -17,8 +17,13 @@ import {
 import { freeSuffix, writeFileAtomically } from '../../system/files.ts';
 import { lineEndingsFor } from '../../system/line-endings.ts';
 import { printableLine } from '../../ui/printable.ts';
-import type { CollectedFile, ConflictResolver, RestoreReport } from '../adapter.ts';
-import { foldedName, foldsNames, startsWithShebang } from './bundle-paths.ts';
+import {
+  RESERVED_DIR,
+  type CollectedFile,
+  type ConflictResolver,
+  type RestoreReport,
+} from '../adapter.ts';
+import { HOME_PREFIX, foldedName, foldsNames, startsWithShebang } from './bundle-paths.ts';
 import { pathsOf } from './detector-system.ts';
 
 /*
@@ -162,6 +167,28 @@ export function createFileWriter(options: FileWriterOptions) {
     return writes.map((write) =>
       write.path.includes(BACKUP_MARKER) ? { ...write, content: existing } : write,
     );
+  }
+
+  /** `files` as they are once those with settings are merged with the same ones in `current`. */
+  function merged(
+    files: readonly CollectedFile[],
+    current: readonly CollectedFile[],
+  ): CollectedFile[] {
+    const here = new Map(current.map((file) => [file.path, file]));
+    return files.map((file) => {
+      const existing = here.get(file.path)?.content;
+      const strategy = selectMergeStrategy(mergeChoices, 'merge', file.path);
+      const isOwnFormat =
+        file.path.startsWith(`${RESERVED_DIR}/`) && !file.path.startsWith(HOME_PREFIX);
+      if (existing === undefined || isOwnFormat || !mergeChoices.merges.includes(strategy)) {
+        return file;
+      }
+      const writes = strategy.resolve({ path: file.path, existing, incoming: file.content });
+      if (writes.length === 0) return { ...file, content: existing };
+      // One that cannot be merged is put beside the one here.
+      const result = writes.find((write) => write.path === file.path);
+      return result === undefined ? file : { ...file, content: result.content };
+    });
   }
 
   /** Whether a file whose path starts with `start` has this content. */
@@ -308,6 +335,7 @@ export function createFileWriter(options: FileWriterOptions) {
   }
 
   return {
+    merged,
     /** Bundle paths as this PC's paths. */
     resolver,
     /** Now, for backup names. */

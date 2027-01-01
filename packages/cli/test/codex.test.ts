@@ -1156,3 +1156,44 @@ describe('a Codex setup that is written in another way, or replaced', () => {
     ]);
   });
 });
+
+it('a hook only this PC has is named when a pull takes it away', () => {
+  const hooks = (...commands: string[]) =>
+    collectedJson('hooks.json', {
+      hooks: { Stop: [{ hooks: commands.map((command) => ({ type: 'command', command })) }] },
+    });
+  const shown = pc('x').adapter.restorer.reviewRunnable([hooks('a')], [hooks('a', 'guard.sh')]);
+  expect(shown.map((entry) => `${entry.label}: ${entry.command}`)).toEqual([
+    'hooks Stop in hooks.json: no longer: guard.sh',
+  ]);
+});
+
+it('what this PC added to a server is no change, and a push after that pull works', async () => {
+  const server = fakeBundleServer();
+  const [one, two] = [pc('laptop', server), pc('desktop', server)];
+  const YES = { yes: true } as const;
+  const base = '[mcp_servers.gh]\ncommand = "gh-mcp"\n';
+  await one.write('config.toml', base);
+  await one.push([], YES);
+  await two.pull([], { ...YES, allowCommands: true });
+  await two.write('config.toml', `${base}[mcp_servers.gh.tools.list]\napproval_mode = "prompt"\n`);
+  const again = await two.pull([], YES);
+  expect(again.text).not.toContain('Skipped');
+  expect(await readText(two.file('config.toml'))).toContain('approval_mode');
+  await two.push([], YES);
+  // With --overwrite the addition would go, so that is asked about.
+  await one.write('config.toml', base);
+  expect((await two.pull([], { ...YES, conflict: 'overwrite' })).text).toContain('0 written');
+});
+
+it('push names a script of a server in another folder of the home folder', async () => {
+  const one = pc('laptop');
+  await writeTestFile(join(one.home, 'work', 'mcp', 'server.mjs'), 'x');
+  await one.write(
+    'config.toml',
+    '[mcp_servers.w]\ncommand = "node"\nargs = ["server.mjs"]\ncwd = "~/work/mcp"\n',
+  );
+  const left: string[] = [];
+  await collect(one, { left });
+  expect(left.join()).toContain('it runs ~/work/mcp/server.mjs, which agentnomad does not save');
+});

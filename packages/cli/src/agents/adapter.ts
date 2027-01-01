@@ -192,6 +192,8 @@ export interface RunnableEntry {
 
 export interface ReviewedEntry extends RunnableEntry {
   readonly change: 'new' | 'changed';
+  /** Something only this PC's file says, which goes: a denial, a hook. */
+  readonly removes?: string;
 }
 
 /**
@@ -239,6 +241,14 @@ export interface RestoreContext {
   readonly sourceOs?: SourceOs;
 }
 
+/** What a pull does with files that are here and differ, as far as it is known. */
+export interface ReviewOptions {
+  /** Every one is replaced, so what only it says is gone. */
+  readonly replaces: boolean;
+  /** Every one is merged: the files as they are then (`Restorer.merged`). */
+  readonly merged?: readonly CollectedFile[] | undefined;
+}
+
 /**
  * Writes a pulled setup to disk, with per-OS permissions and line endings (T27), and tells
  * pull's plan step what it must ask first (T61). It never asks anything itself.
@@ -246,14 +256,18 @@ export interface RestoreContext {
 export interface Restorer {
   /**
    * What in `files` runs programs and is new or changed against `current` (this PC's setup
-   * as the collector sees it). Pull shows these and asks before writing (T34). `replaces`: every
-   * file here that differs is replaced, so what only it says is gone.
+   * as the collector sees it). Pull shows these and asks before writing (T34).
    */
   reviewRunnable(
     files: readonly CollectedFile[],
     current: readonly CollectedFile[],
-    options?: { readonly replaces: boolean },
+    options?: ReviewOptions,
   ): readonly ReviewedEntry[];
+  /** `files` as they are here once merged with `current`: what a review of a merge has to look at. */
+  merged(
+    files: readonly CollectedFile[],
+    current: readonly CollectedFile[],
+  ): readonly CollectedFile[];
   /**
    * Environment variable names that send programs' requests elsewhere (a proxy, another
    * endpoint): pull gives saved values of these their own question (T44, T56).

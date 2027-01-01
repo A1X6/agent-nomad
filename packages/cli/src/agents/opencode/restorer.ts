@@ -31,6 +31,7 @@ export function createOpencodeRestorer(options: PlaceContext & FileWriterOptions
 
   return {
     reviewRunnable,
+    merged: writer.merged,
     isRedirectVariable,
 
     conflicts(incoming, current): ConflictToAsk[] {

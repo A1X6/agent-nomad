@@ -74,6 +74,7 @@ export function lostLimits(
       .map(({ setting, text }) => ({
         ...entry(file.path, `${setting} in ${file.path}`, `no longer: ${text}`),
         change: 'changed' as const,
+        removes: text,
       }));
   });
 }

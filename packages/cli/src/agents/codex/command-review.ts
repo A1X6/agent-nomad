@@ -6,6 +6,7 @@ import {
   RESERVED_DIR,
   type CollectedFile,
   type ReviewedEntry,
+  type ReviewOptions,
   type RunnableEntry,
 } from '../adapter.ts';
 import { foldedName, HOME_PREFIX } from '../shared/bundle-paths.ts';
@@ -381,7 +382,13 @@ function safetyIn(file: CollectedFile) {
   const limits = DATA.safetySettings
     .filter((key) => config[key] !== undefined)
     .map((key) => ({ setting: 'settings', text: key }));
-  return { has: new Set<string>(), limits };
+  // A merge replaces the hooks of an event, so one that only this PC has goes.
+  const hooks = hooksIn(hooksOf(file));
+  for (const { event, handler } of hooks) {
+    const shown = text(handler['command']) || stable(handler);
+    limits.push({ setting: `hooks ${event}`, text: shown });
+  }
+  return { has: new Set(hooks.map(({ event }) => `hooks ${event}`)), limits };
 }
 
 /** Everything in `incoming` that runs programs and is not here exactly as it is. */
@@ -389,7 +396,7 @@ export function reviewRunnable(
   incoming: readonly CollectedFile[],
   current: readonly CollectedFile[],
   context: PlaceContext,
-  { replaces } = { replaces: false },
+  { replaces, merged = incoming }: ReviewOptions = { replaces: false },
 ): ReviewedEntry[] {
   const scripts = scriptsNamed([...incoming, ...current], context);
   const isScript = ({ path }: CollectedFile) => !isNoScript(path) && scripts(path);
@@ -414,7 +421,7 @@ export function reviewRunnable(
     ];
   };
   return [
-    ...newOrChanged(listed(incoming), listed(current), (label) => LIST_LABELS.test(label)),
+    ...newOrChanged(listed(merged), listed(current), (label) => LIST_LABELS.test(label)),
     ...lostLimits(incoming, current, safetyIn, replaces),
   ];
 }

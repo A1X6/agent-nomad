@@ -518,7 +518,11 @@ describe('reviewRunnable: a hook that moves between exec and shell form (review 
     ['exec form to shell form', shell, exec],
     ['shell form to exec form', exec, shell],
   ])('shows a hook moved from %s', (_, incoming, current) => {
-    expect(labels([incoming], [current])).toEqual(['new hook Stop']);
+    // The new one, and the one it takes the place of.
+    expect(labels([incoming], [current])).toEqual([
+      'new hook Stop',
+      'changed hooks Stop in settings.json',
+    ]);
   });
 
   it('shows each argument quoted, so the two forms never print the same', () => {
@@ -556,7 +560,10 @@ describe('reviewRunnable: every hook type, and when it runs', () => {
 
   it('a hook that now sends a variable, or runs for more, is not the one that was here', () => {
     const http = { type: 'http', url: 'https://x.example' };
-    expect(labels([hooks({ ...http, allowedEnvVars: ['TOKEN'] })], [hooks(http)])).toHaveLength(1);
+    expect(labels([hooks({ ...http, allowedEnvVars: ['TOKEN'] })], [hooks(http)])).toEqual([
+      'new hook PreToolUse (sends data to)',
+      'changed hooks PreToolUse in settings.json',
+    ]);
     const run = { type: 'command', command: 'a.sh', if: 'Bash(git *)' };
     expect(labels([hooks(run, '*')], [hooks(run)])).toHaveLength(1);
     expect(labels([hooks({ ...run, if: undefined })], [hooks(run)])).toHaveLength(1);
@@ -842,4 +849,29 @@ it('reviewRunnable: a changed script in the folder a server names', () => {
   expect(reviewRunnable(files('new'), files('old')).map((entry) => entry.file)).toEqual([
     'skills/s/main.py',
   ]);
+});
+
+describe('reviewRunnable: a hook only this PC has', () => {
+  const hooks = (event: string, ...commands: string[]) =>
+    collectedJson('settings.json', {
+      hooks: { [event]: [{ hooks: commands.map((command) => ({ type: 'command', command })) }] },
+    });
+  const gone = (incoming: CollectedFile, here: CollectedFile, replaces = false) =>
+    reviewRunnable([incoming], [here], { replaces }).map(
+      (entry) => `${entry.label}: ${entry.command}`,
+    );
+
+  it('is named when the saved hooks of its event take its place', () => {
+    expect(gone(hooks('Stop', 'a'), hooks('Stop', 'a', 'guard.sh'))).toEqual([
+      'hooks Stop in settings.json: no longer: guard.sh',
+    ]);
+  });
+
+  it('of another event stays with a merge, and is named when the file is replaced', () => {
+    const [saved, here] = [hooks('Stop', 'a'), hooks('PreToolUse', 'guard.sh')];
+    expect(gone(saved, here)).toEqual(['hook Stop: a']);
+    expect(gone(saved, here, true)).toContain(
+      'hooks PreToolUse in settings.json: no longer: guard.sh',
+    );
+  });
 });

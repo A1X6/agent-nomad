@@ -567,6 +567,14 @@ function write(
   const here = saved.find((file) => file.path === settingsPath);
   const before = (here === undefined ? null : settingsObject(here.content)) ?? {};
 
+  /** What the memory files import, as they write it. */
+  const imported = new Set(
+    [
+      ...saved.filter((file) => /^(\.claude\/)?CLAUDE(\.local)?\.md$/.test(file.path)).map(textOf),
+      ...parts.flatMap(({ part }) => (part.kind === 'instructions' ? [part.text] : [])),
+    ].flatMap((body) => body.match(/@(?:\\ |[^\s`])+/g) ?? []),
+  );
+
   for (const { label, part } of parts) {
     const lose = (reason: string) => lost.push({ label, reason });
     const refuse = (reason: string) => lost.push({ label, reason, whole: true });
@@ -577,6 +585,14 @@ function write(
         break;
       case 'document': {
         const { from, path } = part;
+        // Where a memory file imports it already, it only has to be there.
+        const own = from === 'home' ? [`~/${path}`] : [path, `./${path}`];
+        const places = from === 'setup' ? [...own, `~/.claude/${path}`, `.claude/${path}`] : own;
+        if (places.some((place) => imported.has(`@${place.replaceAll(' ', '\\ ')}`))) {
+          const to = from === 'home' ? HOME_SCRIPTS_PREFIX : from === 'setup' ? base : '';
+          files.push(textFile(to + path, part.text));
+          break;
+        }
         if (from === 'setup' && path.startsWith('rules/') && path.endsWith('.md')) {
           files.push(textFile(base + path, part.text));
         } else if (from === 'setup') {

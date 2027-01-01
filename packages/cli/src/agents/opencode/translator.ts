@@ -528,9 +528,13 @@ function readPermissions(item: SetupItem, servers: readonly string[]): Reading {
       rule.effect === 'allow' ? [...mixed].some((action) => covers(rule, action)) : isUndone(rule);
     const whole = isUnclear ? null : readRule(rule, servers);
     // `x` beside `*/x` is how one for any folder of the project is written here.
+    // (With `x/*` and `*/x/*` for a folder, unless it ends in `*`: without those a person wrote it.)
+    const has = (resource: string) => ids.has(canonicalJson({ ...rule, resource }));
+    const inside = rule.resource.slice(2);
     const isOfProject =
       rule.resource.startsWith('*/') &&
-      ids.has(canonicalJson({ ...rule, resource: rule.resource.slice(2) }));
+      has(inside) &&
+      (inside.endsWith('*') || (has(`${inside}/*`) && has(`*/${inside}/*`)));
     const read =
       whole !== null && isOfProject && whole.on?.startsWith('/**/') === true
         ? { ...whole, on: whole.on.slice(1) }

@@ -348,6 +348,7 @@ export function createClaudeCodeRestorer(options: RestorerOptions): ClaudeCodeRe
 
   return {
     reviewRunnable,
+    merged: writer.merged,
     isRedirectVariable,
 
     /**
