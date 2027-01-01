@@ -140,6 +140,7 @@ describe('which chats may be picked', () => {
     await one.write(5, chatText(5, one.project, 'sub', { source: { subagent: 'review' } }));
     await one.write(6, chatText(6, one.project, 'child', { parent_thread_id: id(1) }));
     await one.write(7, chatText(7, one.project, 'fork', { history_base: { x: 1 } }));
+    await one.write(8, chatText(8, one.project, 'from the app', { source: { custom: 'chatgpt' } }));
     await writeTestFile(
       join(one.base, 'session_index.jsonl'),
       `${JSON.stringify({ id: id(2), thread_name: 'Old name', updated_at: 'x' })}\n${JSON.stringify({ id: id(2), thread_name: 'My name', updated_at: 'x' })}\n`,
@@ -149,13 +150,14 @@ describe('which chats may be picked', () => {
     expect(files.map((file) => file.path).sort()).toEqual([
       `.agentnomad/chats/${id(1)}.json`,
       `.agentnomad/chats/${id(2)}.json`,
+      `.agentnomad/chats/${id(8)}.json`,
     ]);
     expect(labels.join()).toContain('Fix the build please (2026-12-30');
     expect(labels.join()).toContain('My name (2026-12-30');
     expect(left).toEqual([`chat "${id(7)}": it goes on from another chat, which it needs`]);
 
     const all = await one.collect({ global: true });
-    expect(all.files).toHaveLength(3);
+    expect(all.files).toHaveLength(4);
     expect(all.labels.join()).toContain('other: elsewhere');
   });
 

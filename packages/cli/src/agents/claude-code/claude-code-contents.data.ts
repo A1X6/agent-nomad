@@ -60,5 +60,12 @@ export const CLAUDE_CODE_CONTENTS: AgentContents = {
     flag: '--only chats/<id>',
     help: 'past chats and the prompts you typed, each one you pick ("Let me choose") or name; never with --yes',
   },
-  projectNever: ['your code', '.env', '.git', '.claude/agent-memory-local/', '.claude/worktrees/'],
+  projectNever: [
+    'your code',
+    '.env',
+    '.git',
+    '.claude/agent-memory-local/',
+    '.claude/worktrees/',
+    'setup in its subfolders (it goes with your code)',
+  ],
 };

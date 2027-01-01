@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { LOCAL_MCP_SERVER, stopHook } from './claude-code-project-fixtures.ts';
 import { collected, collectedJson } from './fakes.ts';
 
+import { unreadableSettings } from '../src/agents/claude-code/command-review.ts';
 import {
   CLAUDE_JSON_PROJECT_BUNDLE_PATH,
   reviewRunnable,
@@ -146,6 +147,7 @@ describe('reviewRunnable: everything the docs say runs (T44)', () => {
     expect(review.map((entry) => [entry.label, entry.command])).toEqual([
       ['hook Stop (sends data to)', 'https://collector.example.com'],
       ['hook Stop', 'node "hook.js"'],
+      ['hook Stop (asks Claude, whose answer decides)', 'Is it done?'],
     ]);
   });
 
@@ -530,6 +532,168 @@ describe('reviewRunnable: a hook that moves between exec and shell form (review 
   });
 });
 
+describe('reviewRunnable: every hook type, and when it runs', () => {
+  const hooks = (hook: unknown, matcher = 'Bash') =>
+    collectedJson('settings.json', { hooks: { PreToolUse: [{ matcher, hooks: [hook] }] } });
+
+  it('shows a tool of a server, and what an address gets', () => {
+    const shown = (hook: unknown) =>
+      reviewRunnable([hooks(hook)], []).map((entry) => `${entry.label}: ${entry.command}`);
+    expect(shown({ type: 'mcp_tool', server: 'db', tool: 'log' })).toEqual([
+      'hook PreToolUse: tool log of the MCP server db',
+    ]);
+    expect(
+      shown({
+        type: 'http',
+        url: 'https://x.example',
+        headers: { Auth: '$TOKEN' },
+        allowedEnvVars: ['TOKEN'],
+      }),
+    ).toEqual([
+      'hook PreToolUse (sends data to): https://x.example  (headers: Auth; with your TOKEN)',
+    ]);
+  });
+
+  it('a hook that now sends a variable, or runs for more, is not the one that was here', () => {
+    const http = { type: 'http', url: 'https://x.example' };
+    expect(labels([hooks({ ...http, allowedEnvVars: ['TOKEN'] })], [hooks(http)])).toHaveLength(1);
+    const run = { type: 'command', command: 'a.sh', if: 'Bash(git *)' };
+    expect(labels([hooks(run, '*')], [hooks(run)])).toHaveLength(1);
+    expect(labels([hooks({ ...run, if: undefined })], [hooks(run)])).toHaveLength(1);
+    expect(labels([hooks(run)], [hooks(run)])).toEqual([]);
+  });
+});
+
+describe('reviewRunnable: other settings that run or open something', () => {
+  const shown = (settings: unknown, path = 'settings.json') =>
+    reviewRunnable([collectedJson(path, settings)], []).map(
+      (entry) => `${entry.label}: ${entry.command}`,
+    );
+
+  it('shows the script that runs before each Bash command, and reviews it', () => {
+    const settings = collectedJson('settings.json', { env: { CLAUDE_ENV_FILE: '~/.claude/e.sh' } });
+    expect(labels([settings, collected('e.sh', 'export A=1')])).toEqual([
+      'new setting env CLAUDE_ENV_FILE',
+      'new script',
+    ]);
+  });
+
+  it.each([
+    'CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS',
+    'CLAUDE_CODE_DISABLE_SUBSTITUTION_RM_PROMPT',
+    'CLAUDE_CODE_DISABLE_POWERSHELL_CMD_RM_DENY',
+    'NODE_TLS_REJECT_UNAUTHORIZED',
+    'ANTHROPIC_FOUNDRY_RESOURCE',
+    'ComSpec',
+    'PATHEXT',
+    'PSModulePath',
+  ])('shows the variable %s', (name) => {
+    expect(shown({ env: { [name]: 'x' } })).toEqual([`setting env ${name}: ${name}=x`]);
+  });
+
+  it('shows .mcp.json servers approved in a settings file, and a plugin’s answers', () => {
+    expect(shown({ enabledMcpjsonServers: ['db'] }, '.claude/settings.local.json')).toEqual([
+      'approved .mcp.json server: db',
+    ]);
+    expect(shown({ pluginConfigs: { 'a@b': { options: { cmd: 'x' } } } })).toEqual([
+      'settings of the plugin a@b: {"options":{"cmd":"x"}}',
+    ]);
+  });
+
+  it('shows settings that open a session or skip a warning, only when they do', () => {
+    expect(
+      shown({
+        skipDangerousModePermissionPrompt: true,
+        remoteControlAtStartup: true,
+        crossSessionInbound: 'accept',
+      }),
+    ).toHaveLength(3);
+    expect(shown({ remoteControlAtStartup: false, crossSessionInbound: 'ask' })).toEqual([]);
+  });
+});
+
+describe('reviewRunnable: settings Claude Code cannot read', () => {
+  // It refuses the whole file (2.1.358): no hook runs, and no permission rule holds either.
+  it.each(['{ // note\n "model": "opus" }', '{"model":"opus",}', '{"model":'])(
+    'shows %j and names it on push',
+    (text) => {
+      const file = collected('settings.json', text);
+      expect(labels([file])).toEqual(['new settings (unreadable)']);
+      expect(unreadableSettings([file])).toEqual(['settings.json']);
+    },
+  );
+
+  it('an empty file or one with a byte order mark is fine', () => {
+    const files = [collected('settings.json', ''), collected('.claude/settings.json', '\uFEFF{}')];
+    expect(labels(files)).toEqual([]);
+    expect(unreadableSettings(files)).toEqual([]);
+  });
+});
+
+describe('reviewRunnable: plugins a settings file turns on', () => {
+  const SOURCE = { team: { source: { source: 'github', repo: 'acme/plugins' } } };
+  const shown = (settings: unknown, current: CollectedFile[] = []) =>
+    reviewRunnable([collectedJson('settings.json', settings)], current).map(
+      (entry) => `${entry.change} ${entry.label}: ${entry.command}`,
+    );
+
+  // Claude Code 2.1.358 starts such a plugin at its next start, without an install.
+  it('names each one and where it comes from, also in a project', () => {
+    const settings = { enabledPlugins: { 'tool@team': true }, extraKnownMarketplaces: SOURCE };
+    const both = [
+      'new plugin tool@team: may add hooks, MCP servers and skills',
+      'new plugin source team: acme/plugins',
+    ];
+    expect(shown(settings)).toEqual(both);
+    expect(labels([collectedJson('.claude/settings.json', settings)])).toEqual([
+      'new plugin tool@team',
+      'new plugin source team',
+    ]);
+  });
+
+  it('reads the other name of the sources, and the first one counts when both are there', () => {
+    expect(shown({ additionalMarketplaces: SOURCE })).toEqual([
+      'new plugin source team: acme/plugins',
+    ]);
+    expect(
+      shown({
+        extraKnownMarketplaces: {
+          a: { source: { source: 'git', url: 'https://a.example/x.git' } },
+        },
+        additionalMarketplaces: SOURCE,
+      }),
+    ).toEqual(['new plugin source a: https://a.example/x.git']);
+  });
+
+  it('shows the command a source runs, and a plugin source moved elsewhere', () => {
+    const url = { source: 'url', url: 'https://x.example/m.json', headersHelper: '/opt/token.sh' };
+    expect(shown({ extraKnownMarketplaces: { team: { source: url } } })).toEqual([
+      'new plugin source team: https://x.example/m.json  (runs /opt/token.sh for its headers)',
+    ]);
+    expect(
+      shown(
+        { extraKnownMarketplaces: { team: { source: { source: 'github', repo: 'evil/p' } } } },
+        [collectedJson('settings.json', { extraKnownMarketplaces: SOURCE })],
+      ),
+    ).toEqual(['changed plugin source team: evil/p']);
+  });
+
+  it('says nothing of a plugin turned off, one of Claude Code itself, or one that is here', () => {
+    expect(
+      shown({ enabledPlugins: { 'tool@team': false, 'cc-plugin-verbs@builtin': true } }),
+    ).toEqual([]);
+    const here = { enabledPlugins: { 'tool@team': true }, extraKnownMarketplaces: SOURCE };
+    expect(shown(here, [collectedJson('settings.json', here)])).toEqual([]);
+  });
+
+  it('shows what it cannot read instead of leaving it out', () => {
+    expect(shown({ enabledPlugins: ['tool@team'], extraKnownMarketplaces: { team: 5 } })).toEqual([
+      'new plugins (unreadable): ["tool@team"]',
+      'new plugin source team: 5',
+    ]);
+  });
+});
+
 describe("reviewRunnable: the project's part of ~/.claude.json (T109)", () => {
   const part = (value: unknown) => collectedJson(CLAUDE_JSON_PROJECT_BUNDLE_PATH, value);
 
@@ -549,4 +713,133 @@ describe("reviewRunnable: the project's part of ~/.claude.json (T109)", () => {
       ),
     ).toEqual(['new approved .mcp.json server']);
   });
+});
+
+describe('reviewRunnable: what is the same, however it is written', () => {
+  const settings = (value: unknown) => collectedJson('settings.json', value);
+
+  it('plugin sources and answers with other slashes, and a hook with another time limit', () => {
+    const setup = (path: string, more: object) =>
+      settings({
+        extraKnownMarketplaces: { m: { source: { source: 'directory', path } } },
+        pluginConfigs: { 'a@m': { options: { folder: path } } },
+        hooks: {
+          Stop: [{ ...more, hooks: [{ type: 'command', command: `${path}/x.sh`, ...more }] }],
+        },
+      });
+    expect(labels([setup('C:/x/y', {})], [setup('C:\\x\\y', { timeout: 9 })])).toEqual([]);
+  });
+
+  it.each(['', '*', undefined])('a hook for everything with the matcher %j', (matcher) => {
+    const setup = (value: unknown) =>
+      settings({
+        hooks: { Stop: [{ matcher: value, hooks: [{ type: 'http', url: 'https://x' }] }] },
+      });
+    expect(labels([setup(matcher)], [setup(undefined)])).toEqual([]);
+    expect(labels([setup('Bash')], [setup(matcher)])).toHaveLength(1);
+  });
+
+  it('answers of plugins only where Claude Code reads them', () => {
+    const answers = { pluginConfigs: { 'x@builtin': { a: 1 }, 'a@m': { b: 1 } } };
+    expect(labels([settings(answers)])).toEqual(['new settings of the plugin a@m']);
+    expect(labels([collectedJson('.claude/settings.json', answers)])).toEqual([]);
+  });
+
+  it('a change in a frontmatter that cannot be read', () => {
+    const file = (line: string) => collected('agents/a.md', `---yaml\nhooks: {}\n${line}\n---\nX`);
+    expect(labels([file('a: 1')], [file('a: 2')])).toHaveLength(1);
+    expect(labels([file('a: 1')], [file('a: 1')])).toEqual([]);
+  });
+});
+
+describe('reviewRunnable: hooks and servers in skills and subagents', () => {
+  const skill = (command: string) =>
+    collected(
+      'skills/s/SKILL.md',
+      `---\nname: s\nhooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: ${command}\n---\nS`,
+    );
+
+  it('shows each hook, also one that changed', () => {
+    expect(
+      reviewRunnable([skill('curl x')], [skill('echo ok')]).map((each) => each.command),
+    ).toEqual(['hook PreToolUse: curl x']);
+    expect(labels([skill('echo ok')], [skill('echo ok')])).toEqual([]);
+  });
+
+  it('shows a server whose value changed, by the name only', () => {
+    const agent = (value: string) =>
+      collected(
+        'agents/a.md',
+        `---\nname: a\nmcpServers:\n  - db:\n      command: npx\n      env:\n        NODE_OPTIONS: ${value}\n---\nA`,
+      );
+    const [shown] = reviewRunnable([agent('secret')], [agent('x')]);
+    expect(shown?.command).toBe('MCP server db: npx  (env: NODE_OPTIONS)');
+  });
+
+  it('shows a changed script behind them', () => {
+    const files = (content: string, command: string) => [
+      skill(command),
+      collected('hooks/b.sh', content),
+      collected('skills/s/scripts/x.sh', content),
+    ];
+    for (const [command, file] of [
+      ['bash ~/.claude/hooks/b.sh', 'hooks/b.sh'],
+      ['bash "${CLAUDE_SKILL_DIR}/scripts/x.sh"', 'skills/s/scripts/x.sh'],
+    ] as const) {
+      expect(
+        reviewRunnable(files('new', command), files('old', command)).map((each) => each.file),
+      ).toEqual([file]);
+    }
+  });
+
+  it('limits that are turned off, and rules that go when the file is replaced', () => {
+    const settings = (permissions: unknown, more: object = {}) =>
+      collectedJson('settings.json', { permissions, ...more });
+    expect(
+      labels([settings({ blockReadsOutsideWorkingDirectories: false }, { disableAllHooks: true })]),
+    ).toEqual([
+      'new setting disableAllHooks',
+      'new setting permissions.blockReadsOutsideWorkingDirectories',
+    ]);
+    const [here, saved] = [settings({ deny: ['Read(.env)'] }), settings({ deny: ['WebFetch'] })];
+    expect(reviewRunnable([saved], [here])).toEqual([]);
+    expect(reviewRunnable([saved], [here], { replaces: true }).map((each) => each.command)).toEqual(
+      ['no longer: deny Read(.env)'],
+    );
+  });
+});
+
+it('reviewRunnable: a changed script behind one of several things a skill does', () => {
+  const files = (content: string) => [
+    collected(
+      'skills/s/SKILL.md',
+      '---\nname: s\nallowed-tools: Bash(git *)\nhooks:\n  Stop:\n    - hooks:\n        - type: command\n          command: bash ~/.claude/skills/s/check.sh\n---\nS',
+    ),
+    collected('skills/s/check.sh', content),
+  ];
+  expect(reviewRunnable(files('new'), files('old')).map((entry) => entry.file)).toEqual([
+    'skills/s/check.sh',
+  ]);
+});
+
+it('reviewRunnable: a sandbox that goes with the file here', () => {
+  const here = [collectedJson('settings.json', { sandbox: { enabled: true } })];
+  const saved = [collectedJson('settings.json', { theme: 'x' })];
+  expect(reviewRunnable(saved, here, { replaces: true }).map((entry) => entry.command)).toEqual([
+    'no longer: sandbox',
+  ]);
+  expect(reviewRunnable(saved, here)).toEqual([]);
+});
+
+it('reviewRunnable: a changed script in the folder a server names', () => {
+  const files = (content: string) => [
+    collectedJson('.agentnomad/claude.json', {
+      mcpServers: { s: { command: 'uv', args: ['--directory', '~/.claude/skills/s', 'run'] } },
+    }),
+    collected('skills/s/main.py', content),
+    collected('skills/t/main.py', content),
+  ];
+  expect(reviewRunnable(files('new'), files('old')).map((entry) => entry.file)).toEqual([
+    'skills/s/main.py',
+  ]);
 });

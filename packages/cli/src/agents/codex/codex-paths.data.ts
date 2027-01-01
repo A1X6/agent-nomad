@@ -17,7 +17,13 @@ const RAW = {
 
   global: {
     /** Single files in Codex's folder, beside `config.toml` and its profiles (`*.config.toml`). */
-    files: ['AGENTS.md', 'AGENTS.override.md', 'hooks.json'],
+    files: [
+      'AGENTS.md',
+      'AGENTS.override.md',
+      'hooks.json',
+      /** How deep the Codex Security plugin looks; its folder holds its scans beside it. */
+      'codex-security/config.toml',
+    ],
     /** `prompts/`: slash commands of older versions; `avatars/`: what pets were called before. */
     folders: ['skills', 'agents', 'rules', 'hooks', 'prompts', 'themes', 'pets', 'avatars'],
     /** What Codex learned from earlier chats; saved only after a yes. */
@@ -53,7 +59,6 @@ const RAW = {
       'cache',
       'cloud-config-bundle-cache.json',
       'code-review-plugin',
-      'codex-security',
       'computer-use',
       'db-backups',
       'environments.toml',
@@ -92,7 +97,13 @@ const RAW = {
       'worktrees',
     ],
     /** The same, by pattern: databases, locks, and everything hidden but `.env`. */
-    knownStatePatterns: ['\\.sqlite(-\\w+)?$', '\\.lock$', '\\.age$', '^\\.'],
+    knownStatePatterns: [
+      '^(managed-config|cloud-pins)-.+\\.json$',
+      '\\.sqlite(-\\w+)?$',
+      '\\.lock$',
+      '\\.age$',
+      '^\\.',
+    ],
     /** Other programs' folders in the home folder: never part of this setup, whatever names them. */
     otherSetups: [
       { folder: '.claude', reason: 'it is saved with your Claude Code setup' },
@@ -102,8 +113,8 @@ const RAW = {
   },
 
   project: {
-    /** Files in the project root. */
-    rootFiles: ['AGENTS.md', 'AGENTS.override.md'],
+    /** Files in the project root; `.worktreeinclude`: ignored files a new worktree gets a copy of. */
+    rootFiles: ['AGENTS.md', 'AGENTS.override.md', '.worktreeinclude'],
     /** Single files in `<project>/.codex/`. */
     files: ['config.toml', 'hooks.json'],
     /** `environments/`: the setup steps and actions of the ChatGPT desktop app. */
@@ -150,7 +161,57 @@ const RAW = {
       '[\\\\/]WindowsApps[\\\\/]OpenAI\\.',
       '[\\\\/](Codex|ChatGPT)\\.app[\\\\/]',
       '[\\\\/]cua_node[\\\\/]',
+      // As Codex itself tells them (hooks/src/legacy_notify.rs at 0.180.0).
+      'SkyComputerUseClient\\.app[\\\\/]Contents[\\\\/]MacOS[\\\\/]SkyComputerUseClient$',
+      '(^|[\\\\/])codex-computer-use(-arm64)?(\\.exe)?[ .]*$',
     ],
+  },
+
+  /**
+   * Settings a merge does not mix: Codex refuses a file with both an address and a program for one
+   * server, two ways to sign in or two exporters, and a key here belongs to the address here.
+   */
+  wholeSettings: [
+    {
+      setting: 'mcp_servers.*',
+      same: ['command', 'args', 'url'],
+      either: [['bearer_token_env_var'], ['auth']],
+    },
+    {
+      setting: 'model_providers.*',
+      same: ['base_url', 'auth', 'aws', 'env_key', 'gateway_oauth'],
+      ifGiven: true,
+    },
+    // `headers_helper` prints the sign-in for the addresses in it.
+    {
+      setting: 'otel',
+      same: ['exporter', 'metrics_exporter', 'trace_exporter'],
+      ifGiven: true,
+      drops: ['headers_helper'],
+    },
+    { setting: 'marketplaces.*', same: ['source_type', 'source'] },
+    { setting: 'otel.exporter' },
+    { setting: 'otel.metrics_exporter' },
+    { setting: 'otel.trace_exporter' },
+    { setting: 'mcp_enterprise_managed_auth.idp', same: ['issuer', 'client_id'] },
+    { setting: 'desktop.custom_file_handlers.*', same: ['command', 'args'] },
+    { setting: 'shell_environment_policy', either: [['filters'], ['exclude', 'include_only']] },
+    { setting: 'features.rollout_budget', either: [['limit_tokens'], ['limit_budget']] },
+  ],
+
+  /** Two ways to say what Codex may do, of which it follows one (its permissions page). */
+  permissionWays: [
+    ['default_permissions', 'permissions'],
+    ['sandbox_mode', 'sandbox_workspace_write'],
+  ],
+
+  /** Keys whose file is a key or a certificate: never saved, so push says the setting needs it. */
+  secretFileKeys: ['ca-certificate', 'client-certificate', 'client-private-key', 'credential_file'],
+
+  /** Names of more instruction files in a project's root, and the only kinds taken. */
+  moreInstructions: {
+    setting: 'project_doc_fallback_filenames',
+    extensions: ['.md', '.mdc', '.txt'],
   },
 
   /** Settings that name a file, with the only kinds of file taken from there. */
@@ -348,6 +409,18 @@ const PathsDataSchema = z.strictObject({
     variables: names,
     programs: z.array(z.string()),
   }),
+  wholeSettings: z.array(
+    z.strictObject({
+      setting: z.string(),
+      same: names.optional(),
+      either: z.array(names).optional(),
+      ifGiven: z.boolean().optional(),
+      drops: names.optional(),
+    }),
+  ),
+  permissionWays: z.array(names),
+  secretFileKeys: names,
+  moreInstructions: z.strictObject({ setting: z.string(), extensions: names }),
   fileSettings: z.array(
     z.strictObject({
       setting: z.string(),

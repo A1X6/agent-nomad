@@ -38,7 +38,11 @@ export const groupsOf = (rules: SetupItems): readonly ItemGroup[] =>
 export interface SplitSetup {
   readonly files: readonly CollectedFile[];
   readonly items: readonly SetupItem[];
+  /** The agent's own (`SetupItems.orderCounts`). */
+  readonly orderCounts?: OrderCounts | undefined;
 }
+
+type OrderCounts = (path: readonly string[]) => boolean;
 
 /** One item per saved environment value; a damaged section stays one item, so it is not lost. */
 function envItems(file: CollectedFile): SetupItem[] {
@@ -59,6 +63,7 @@ export function splitSetup(rules: SetupItems, files: readonly CollectedFile[]): 
   const env = files.find((file) => file.path === ENV_BUNDLE_PATH);
   return {
     files,
+    orderCounts: rules.orderCounts,
     items: [
       ...rules.split(files.filter((file) => file !== env)),
       ...(env === undefined ? [] : envItems(env)),
@@ -76,20 +81,47 @@ function jsonObjectIn(file: CollectedFile): Record<string, unknown> | null {
   return value === null || hasUnsafeNumber(value) ? null : value;
 }
 
+/** Whether the settings whose order counts have the same order in both. */
+function sameOrder(
+  a: unknown,
+  b: unknown,
+  orderCounts: OrderCounts,
+  path: readonly string[] = [],
+): boolean {
+  if (!isJsonObject(a) || !isJsonObject(b)) return true;
+  if (path.length > 0 && orderCounts(path)) return JSON.stringify(a) === JSON.stringify(b);
+  return Object.entries(a).every(([key, value]) =>
+    sameOrder(value, b[key], orderCounts, [...path, key]),
+  );
+}
+
 /** Whether two files say the same: the same bytes, or the same settings. */
-export function sameContent(a: CollectedFile, b: CollectedFile): boolean {
+export function sameContent(
+  a: CollectedFile,
+  b: CollectedFile,
+  orderCounts?: OrderCounts,
+): boolean {
   if (sameBytes(a.content, b.content)) return true;
   const [left, right] = [jsonObjectIn(a), jsonObjectIn(b)];
-  return left !== null && right !== null && canonicalJson(left) === canonicalJson(right);
+  return (
+    left !== null &&
+    right !== null &&
+    canonicalJson(left) === canonicalJson(right) &&
+    (orderCounts === undefined || sameOrder(left, right, orderCounts))
+  );
 }
 
 /** Whether two sets of files hold the same paths with the same contents. */
-export function sameFiles(a: readonly CollectedFile[], b: readonly CollectedFile[]): boolean {
+export function sameFiles(
+  a: readonly CollectedFile[],
+  b: readonly CollectedFile[],
+  orderCounts?: OrderCounts,
+): boolean {
   if (a.length !== b.length) return false;
   const byPath = new Map(b.map((file) => [file.path, file]));
   return a.every((file) => {
     const other = byPath.get(file.path);
-    return other !== undefined && sameContent(file, other);
+    return other !== undefined && sameContent(file, other, orderCounts);
   });
 }
 
@@ -146,11 +178,55 @@ export function joinSetups(takings: readonly Taking[]): CollectedFile[] {
     if (!isJsonObject(joined)) return [first.file];
     // Changed in the whole file it is from, so the comments there stay.
     const whole = takings[copy]?.from.files.find((file) => file.path === path);
+    inOrderOf(
+      joined,
+      values.filter(isJsonObject),
+      takings.flatMap(({ from }) => {
+        const file = from.files.find((each) => each.path === path);
+        const value = file === undefined ? null : jsonObjectIn(file);
+        return value === null ? [] : [value];
+      }),
+    );
     const before = whole === undefined ? undefined : new TextDecoder().decode(whole.content);
     return [
-      { ...first.file, content: new TextEncoder().encode(settingsText(path, joined, before)) },
+      {
+        ...first.file,
+        content: new TextEncoder().encode(
+          settingsText(path, joined, before, takings[copy]?.from.orderCounts),
+        ),
+      },
     ];
   });
+}
+
+/**
+ * Puts the lists of `joined` that several things (`parts`) made up in the order they have in the files
+ * they are from: things are sorted by name, and the order of plugins counts. The copy that has most of
+ * a list gives its order; what is only in another one goes last. A list that is one thing stays.
+ */
+function inOrderOf(
+  joined: Record<string, unknown>,
+  parts: readonly Record<string, unknown>[],
+  copies: readonly Record<string, unknown>[],
+) {
+  for (const [key, value] of Object.entries(joined)) {
+    const [from, before] = [parts, copies].map((all) => all.map((each) => each[key]));
+    if (from === undefined || before === undefined) continue;
+    if (isJsonObject(value)) {
+      inOrderOf(value, from.filter(isJsonObject), before.filter(isJsonObject));
+    } else if (Array.isArray(value) && from.filter(Array.isArray).length > 1) {
+      const list = (value as unknown[]).map((each) => ({ each, id: canonicalJson(each) }));
+      const orders = before
+        .filter(Array.isArray)
+        .map((each: unknown[]) => new Map(each.map((entry, at) => [canonicalJson(entry), at])));
+      const held = (order: ReadonlyMap<string, number>) =>
+        list.filter(({ id }) => order.has(id)).length;
+      const [order] = orders.sort((x, y) => held(y) - held(x));
+      if (order === undefined) continue;
+      const placeOf = (id: string) => order.get(id) ?? list.length + order.size;
+      joined[key] = list.sort((x, y) => placeOf(x.id) - placeOf(y.id)).map(({ each }) => each);
+    }
+  }
 }
 
 /** How a thing on this PC compares with the saved copy. */
@@ -177,7 +253,7 @@ export function compareSetups(
       const same =
         item.fingerprint !== undefined && other.fingerprint !== undefined
           ? item.fingerprint === other.fingerprint
-          : sameFiles(item.files, other.files);
+          : sameFiles(item.files, other.files, saved.orderCounts ?? here.orderCounts);
       return { item, state: same ? 'same' : 'changed' };
     }),
     ...saved.items

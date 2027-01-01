@@ -22,19 +22,33 @@ import {
 import { CLAUDE_JSON_PROJECT_BUNDLE_PATH } from './project-paths.ts';
 import {
   AUTO_MODE_SETTING,
+  BUILT_IN_MARKETPLACE,
   isWatchedVariable,
+  LIMITS_OUTSIDE,
   LOGIN_GATEWAY_SETTING,
+  OPENING_SETTINGS,
+  PLUGIN_ANSWERS_SETTING,
+  PLUGIN_SOURCE_SETTINGS,
+  PLUGINS_SETTING,
   SSH_HOST_COMMANDS_SETTING,
 } from './reviewed-settings.ts';
-import { entry, newOrChanged, slashes, stable, unreadable } from '../shared/review.ts';
-import { runnableInMarkdown } from './runnable-markdown.ts';
+import { commandWords, isNamedBy, pathWords } from '../shared/command-words.ts';
+import { entry, lostLimits, newOrChanged, slashes, stable, unreadable } from '../shared/review.ts';
+import {
+  folderOf,
+  hooksJsonIn,
+  isSkillText,
+  markdownIdentity,
+  runnableInMarkdown,
+  SKILL_FOLDER,
+} from './runnable-markdown.ts';
 import {
   commandsInSettings,
   commandText,
-  commandWords,
+  describeServer,
   helperCommands,
   hookItems,
-  pathWords,
+  hookText,
 } from './settings-commands.ts';
 
 /*
@@ -66,10 +80,8 @@ const LOOSENING_MODES: Readonly<
  * one beside others is new, never a change of the others.
  */
 const LIST_LABELS =
-  /^(hook |setting (permissions\.(allow|additionalDirectories)|sshHostCommands)$|approved \.mcp\.json server$)/;
+  /^(hook |setting (permissions\.(allow|additionalDirectories)|sshHostCommands)$|approved \.mcp\.json server$|built-in MCP server turned on$)/;
 
-/** Folders whose Markdown files are skills, custom commands or subagents. */
-const MARKDOWN_FOLDERS = /^(\.claude\/)?(skills|commands|agents|scheduled-tasks)\//;
 /** The dev servers the desktop app starts for a project; the file may hold comments. */
 const DEV_SERVERS = '.claude/launch.json';
 
@@ -77,32 +89,88 @@ const Command = z.looseObject({ command: z.string().optional() });
 
 const parse = (file: CollectedFile) => valueOrNull(parseJsonWith(JsonObjectSchema, file.content));
 
-/**
- * An MCP server as shown: what runs or where it connects, plus what else it carries. Also an
- * LSP server or monitor of a plugin (SEC-02), which have a `command` and `args` too.
- */
-export function describeServer(server: Record<string, unknown>): string {
-  const text = (value: unknown) => (typeof value === 'string' ? value : '');
-  const args = Array.isArray(server['args']) ? server['args'].map(text) : [];
-  const main =
-    text(server['url']) || [text(server['command']), ...args].filter((part) => part).join(' ');
-  const extras = [
-    ...(typeof server['headersHelper'] === 'string'
-      ? [`runs ${server['headersHelper']} for its headers`]
-      : []),
-    // Names only: values may be secrets.
-    ...(typeof server['env'] === 'object' && server['env'] !== null
-      ? [`env: ${Object.keys(server['env']).join(', ')}`]
-      : []),
-    ...(typeof server['headers'] === 'object' && server['headers'] !== null
-      ? [`headers: ${Object.keys(server['headers']).join(', ')}`]
-      : []),
+/** The settings files among `files` that Claude Code cannot read, so nothing in them counts. */
+export const unreadableSettings = (files: readonly CollectedFile[]): string[] =>
+  files
+    .filter(
+      (file) =>
+        SETTINGS_FILES.has(file.path) &&
+        new TextDecoder().decode(file.content).trim() !== '' &&
+        parse(file) === null,
+    )
+    .map((file) => file.path);
+
+/** Where plugins come from, as shown: its address or folder, and the command it runs to sign in. */
+function describePluginSource(value: unknown): string {
+  const source = isJsonObject(value) ? value['source'] : undefined;
+  if (!isJsonObject(source)) return stable(value);
+  const place = ['repo', 'url', 'path', 'package', 'hostPattern'].flatMap((key) =>
+    typeof source[key] === 'string' ? [source[key]] : [],
+  )[0];
+  const helper = source['headersHelper'];
+  return [
+    place ?? stable(source),
+    ...(typeof helper === 'string' ? [`(runs ${helper} for its headers)`] : []),
+  ].join('  ');
+}
+
+/** The plugins a settings file turns on, and where it says plugins come from. */
+function pluginEntries(file: CollectedFile, json: Record<string, unknown>): RunnableEntry[] {
+  const plugins = json[PLUGINS_SETTING];
+  const sourcesKey = PLUGIN_SOURCE_SETTINGS.find((key) => json[key] !== undefined);
+  const sources = sourcesKey === undefined ? undefined : json[sourcesKey];
+  /** One entry each; a block that is not one is shown as unreadable, never left out. */
+  const each = (
+    label: string,
+    block: unknown,
+    describe: (name: string, value: unknown) => RunnableEntry[],
+  ) => {
+    if (block === undefined) return [];
+    if (!isJsonObject(block)) return [unreadable(file.path, label, block)];
+    return Object.entries(block).flatMap(([name, value]) => describe(name, value));
+  };
+  return [
+    ...each('plugins', plugins, (id, value) =>
+      value === false || id.endsWith(`@${BUILT_IN_MARKETPLACE}`)
+        ? []
+        : [
+            entry(
+              file.path,
+              `plugin ${id}`,
+              'may add hooks, MCP servers and skills',
+              stable(value),
+            ),
+          ],
+    ),
+    // Read from user settings only.
+    ...each(
+      'plugin settings',
+      GLOBAL_SETTINGS_FILES.includes(file.path) ? json[PLUGIN_ANSWERS_SETTING] : undefined,
+      (id, value) =>
+        id.endsWith(`@${BUILT_IN_MARKETPLACE}`)
+          ? []
+          : [
+              entry(
+                file.path,
+                `settings of the plugin ${id}`,
+                stable(value),
+                slashes(stable(value)),
+              ),
+            ],
+    ),
+    ...each('plugin sources', sources, (name, value) => [
+      entry(
+        file.path,
+        `plugin source ${name}`,
+        describePluginSource(value),
+        slashes(stable(value)),
+      ),
+    ]),
   ];
-  return extras.length > 0 ? `${main}  (${extras.join('; ')})` : main;
 }
 
 function settingsEntries(file: CollectedFile, json: Record<string, unknown>): RunnableEntry[] {
-  const entries: RunnableEntry[] = [];
+  const entries: RunnableEntry[] = [...pluginEntries(file, json)];
   // One hook at a time: a malformed one is shown as unreadable and hides no other (SEC-01).
   for (const item of hookItems(json['hooks'])) {
     if (!('hook' in item)) {
@@ -110,7 +178,12 @@ function settingsEntries(file: CollectedFile, json: Record<string, unknown>): Ru
       entries.push(unreadable(file.path, label, item.unreadable));
       continue;
     }
-    const { event, hook } = item;
+    const { event, hook, matcher } = item;
+    const shown = hookText(hook);
+    // When it runs counts too: one that now runs for every tool is another hook.
+    // None, an empty one and `*` are all "every time" (hooks docs).
+    const isAlways = matcher === undefined || matcher === null || matcher === '' || matcher === '*';
+    const when = stable({ matcher: isAlways ? null : matcher, if: hook.if ?? null });
     if (hook.command !== undefined) {
       const command = commandText(hook.command, hook.args);
       // Exec form is compared by its words (review 6 SEC-01): moving a text between one
@@ -120,10 +193,17 @@ function settingsEntries(file: CollectedFile, json: Record<string, unknown>): Ru
         hook.args === undefined
           ? `shell ${slashes(command)}`
           : `exec ${stable({ command: slashes(hook.command), args: hook.args.map(slashes) })}`;
-      entries.push(entry(file.path, `hook ${event}`, command, identity));
-    } else if (hook.type === 'http' && hook.url !== undefined) {
-      // Sends what the hook sees (tool input, prompts) to that address.
-      entries.push(entry(file.path, `hook ${event} (sends data to)`, hook.url));
+      entries.push(entry(file.path, `hook ${event}`, command, `${when} ${identity}`));
+    } else if (shown !== null) {
+      entries.push(
+        entry(
+          file.path,
+          `hook ${event}${shown.how}`,
+          shown.text,
+          // How long it may take changes nothing of what it does.
+          slashes(`${when} ${stable({ ...hook, timeout: null, statusMessage: null })}`),
+        ),
+      );
     }
   }
   const statusLine = Command.safeParse(json['statusLine']);
@@ -188,13 +268,29 @@ function settingsEntries(file: CollectedFile, json: Record<string, unknown>): Ru
   const sandbox = JsonObjectSchema.safeParse(json['sandbox']);
   if (sandbox.success) {
     const shown = stable(sandbox.data);
-    entries.push(entry(file.path, 'setting sandbox', shown, shown));
+    entries.push(entry(file.path, 'setting sandbox', shown));
   }
   // The same for the auto mode rules, from the user settings they are read from.
   const autoMode = json[AUTO_MODE_SETTING];
   if (autoMode !== undefined && GLOBAL_SETTINGS_FILES.includes(file.path)) {
     const shown = stable(autoMode);
-    entries.push(entry(file.path, `setting ${AUTO_MODE_SETTING}`, shown, shown));
+    entries.push(entry(file.path, `setting ${AUTO_MODE_SETTING}`, shown));
+  }
+  for (const { key, value, does } of OPENING_SETTINGS) {
+    if (json[key] === value) {
+      entries.push(entry(file.path, `setting ${key}`, `${String(value)} (${does})`));
+    }
+  }
+  for (const name of strings(json['enabledMcpjsonServers'])) {
+    entries.push(entry(file.path, 'approved .mcp.json server', name));
+  }
+  const limits = isJsonObject(json['permissions']) ? json['permissions'] : {};
+  for (const key of LIMITS_OUTSIDE) {
+    if (limits[key] === false) {
+      entries.push(
+        entry(file.path, `setting permissions.${key}`, 'false (folders outside the open one too)'),
+      );
+    }
   }
   if (json['enableAllProjectMcpServers'] === true) {
     entries.push(
@@ -226,12 +322,6 @@ function serverEntries(file: CollectedFile, servers: unknown): RunnableEntry[] {
   });
 }
 
-/**
- * Everything in these files that runs programs: hooks (commands and addresses they send to),
- * the status line, command settings, loader variables in `env`, permission settings that
- * stop Claude Code asking, MCP servers (the whole definition is compared), and skill,
- * command and subagent files with commands that run by themselves.
- */
 /** The dev servers of `launch.json`: `runtimeExecutable` with its arguments, or a Node `program`. */
 function devServerEntries(file: CollectedFile): RunnableEntry[] {
   const configurations = settingsObject(file.content)?.['configurations'];
@@ -256,15 +346,29 @@ function devServerEntries(file: CollectedFile): RunnableEntry[] {
   });
 }
 
+/**
+ * Everything in these files that runs programs: plugins and where they come from, hooks (commands
+ * and addresses they send to), the status line, command settings, loader variables in `env`,
+ * permission settings that stop Claude Code asking, MCP servers (the whole definition is
+ * compared), and skill, command and subagent files with commands that run by themselves.
+ */
 function runnableEntries(files: readonly CollectedFile[]): RunnableEntry[] {
   const entries: RunnableEntry[] = [];
   for (const file of files) {
-    if (MARKDOWN_FOLDERS.test(file.path) && file.path.toLowerCase().endsWith('.md')) {
-      const found = runnableInMarkdown(new TextDecoder().decode(file.content));
+    if (isSkillText(file)) {
+      const text = new TextDecoder().decode(file.content);
+      const found = runnableInMarkdown(text);
       const kind = /(skills|commands|agents)\//.exec(file.path)?.[1] ?? 'skills';
       const label = { skills: 'skill', commands: 'command', agents: 'subagent' }[kind] ?? 'skill';
       if (found.length > 0) {
-        entries.push(entry(file.path, `${label} ${file.path}`, found.join(', '), stable(found)));
+        entries.push(
+          entry(
+            file.path,
+            `${label} ${file.path}`,
+            found.join(', '),
+            markdownIdentity(text, found),
+          ),
+        );
       }
       continue;
     }
@@ -272,24 +376,31 @@ function runnableEntries(files: readonly CollectedFile[]): RunnableEntry[] {
       entries.push(...devServerEntries(file));
       continue;
     }
-    const json = SETTINGS_FILES.has(file.path) || MCP_FILES.has(file.path) ? parse(file) : null;
-    if (json === null) continue;
+    if (!SETTINGS_FILES.has(file.path) && !MCP_FILES.has(file.path)) continue;
+    const json = parse(file);
+    if (json === null) {
+      // Claude Code takes nothing from it, until someone repairs it.
+      const text = new TextDecoder().decode(file.content).trim();
+      if (text !== '') entries.push(unreadable(file.path, 'settings', text));
+      continue;
+    }
     if (SETTINGS_FILES.has(file.path)) entries.push(...settingsEntries(file, json));
     entries.push(...serverEntries(file, json['mcpServers']));
     // A project's approvals in ~/.claude.json (T109): each starts that .mcp.json server
     // without asking, as enableAllProjectMcpServers does for all of them.
     const approved =
       file.path === CLAUDE_JSON_PROJECT_BUNDLE_PATH ? json['enabledMcpjsonServers'] : [];
-    for (const name of Array.isArray(approved) ? approved : []) {
-      if (typeof name === 'string') {
-        entries.push(entry(file.path, 'approved .mcp.json server', name));
-      }
+    for (const name of strings(approved)) {
+      entries.push(entry(file.path, 'approved .mcp.json server', name));
+    }
+    // Servers of Claude Code itself that are off until the user turns them on (`computer-use`).
+    const turnedOn = file.path === CLAUDE_JSON_PROJECT_BUNDLE_PATH ? json['enabledMcpServers'] : [];
+    for (const name of strings(turnedOn)) {
+      entries.push(entry(file.path, 'built-in MCP server turned on', name));
     }
   }
   return entries;
 }
-
-const folderOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
 
 /**
  * A file that can run as a program when a command names it (T55): a script extension, no
@@ -316,13 +427,28 @@ function scriptsRun(incoming: readonly CollectedFile[], runs: readonly (readonly
     incoming.filter((file) => {
       if (!isProgram(file)) return false;
       const relative = relativeOf(file.path);
-      return words.some((word) => word === relative || word.endsWith(`/${relative}`));
+      return isNamedBy(words, relative.replace(/^\.claude\//, ''));
     }),
   );
   const folders = new Set([...run].map((file) => folderOf(file.path)).filter((folder) => folder));
   return incoming.filter(
     (file) => run.has(file) || (isScript(file.path) && folders.has(folderOf(file.path))),
   );
+}
+
+/** What a settings file denies or asks about; a merge puts these lists together, so `has` is empty. */
+function deniedIn(file: CollectedFile) {
+  const json = SETTINGS_FILES.has(file.path) ? parse(file) : null;
+  const permissions = isJsonObject(json?.['permissions']) ? json['permissions'] : {};
+  const limits = ['deny', 'ask'].flatMap((effect) =>
+    strings(permissions[effect]).map((rule) => ({
+      setting: 'permissions',
+      text: `${effect} ${rule}`,
+    })),
+  );
+  // A sandbox that is there in any form is shown as a change of it.
+  if (json?.['sandbox'] !== undefined) limits.push({ setting: 'settings', text: 'sandbox' });
+  return { has: new Set<string>(), limits };
 }
 
 /**
@@ -334,6 +460,7 @@ function scriptsRun(incoming: readonly CollectedFile[], runs: readonly (readonly
 export function reviewRunnable(
   incoming: readonly CollectedFile[],
   current: readonly CollectedFile[],
+  { replaces } = { replaces: false },
 ): ReviewedEntry[] {
   const here = runnableEntries(current);
   const entries = runnableEntries(incoming);
@@ -347,11 +474,26 @@ export function reviewRunnable(
   };
   // What every entry shows, and the words hooks and the status line really run with: an
   // exec-form hook's `args` element may hold spaces (BUG-01).
-  const settingsRuns = [...incoming, ...current]
-    .filter((file) => SETTINGS_FILES.has(file.path))
-    .flatMap((file) => commandsInSettings(new TextDecoder().decode(file.content)));
+  const settingsRuns = [...incoming, ...current].flatMap((file) => {
+    const text = new TextDecoder().decode(file.content);
+    if (SETTINGS_FILES.has(file.path)) return commandsInSettings(text);
+    // Each on its own: what is shown of a skill is one line for all of them.
+    const folder = folderOf(file.path).replace(/\/$/, '');
+    return isSkillText(file)
+      ? [
+          ...commandsInSettings(hooksJsonIn(file) ?? '{}'),
+          ...runnableInMarkdown(text).map((each) =>
+            commandWords(each.replace(SKILL_FOLDER, () => folder)),
+          ),
+        ]
+      : [];
+  });
   const scripts: ReviewedEntry[] = scriptsRun(incoming, [
-    ...[...entries, ...here].map((item) => commandWords(item.command)),
+    ...[...entries, ...here].map((item) =>
+      commandWords(
+        item.command.replace(SKILL_FOLDER, () => folderOf(item.file).replace(/\/$/, '')),
+      ),
+    ),
     ...settingsRuns,
   ]).flatMap((file) => {
     const change = changeOf(file);
@@ -372,5 +514,5 @@ export function reviewRunnable(
       const shown = `~/${file.path.slice(HOME_SCRIPTS_PREFIX.length)}`;
       return [{ ...entry(file.path, 'tool settings (can run commands)', shown), change }];
     });
-  return [...commands, ...scripts, ...tools];
+  return [...commands, ...scripts, ...tools, ...lostLimits(incoming, current, deniedIn, replaces)];
 }

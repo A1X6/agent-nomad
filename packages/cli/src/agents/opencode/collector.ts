@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
 
+import { exists } from '../../system/files.ts';
 import type { CollectedFile, CollectOptions, Collector, ScopeTarget } from '../adapter.ts';
 import { pathsOf } from '../shared/detector-system.ts';
 import { createFileGatherer, uniqueByPath, type FileGatherer } from '../shared/file-gathering.ts';
@@ -130,6 +131,15 @@ export function createOpencodeCollector(context: CollectorOptions): Collector {
         options.onSkipped?.(what, reason),
       );
       const all = uniqueByPath([...found, ...elsewhere]);
+      if (target.kind === 'project') {
+        // What OpenCode reads of a Claude Code setup (its instructions and skills pages).
+        const at = (...parts: string[]) => exists(path.join(target.projectDir, ...parts));
+        const reason = 'OpenCode reads it too; it is saved with your Claude Code setup';
+        if (!all.some((file) => file.path === 'AGENTS.md') && (await at('CLAUDE.md'))) {
+          options.onSkipped?.('CLAUDE.md', reason);
+        }
+        if (await at('.claude', 'skills')) options.onSkipped?.('.claude/skills', reason);
+      }
       if (options.onSkipped) {
         await nameHomePrograms(
           all.flatMap((file) => programsIn(configIn(file) ?? {})),

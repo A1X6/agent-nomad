@@ -4,7 +4,7 @@ import {
   type BundleScope,
   type SourceOs,
 } from '@agentnomad/contracts';
-import type { BundleCodec, CryptoService } from '@agentnomad/core';
+import { INCOMING_MARKER, type BundleCodec, type CryptoService } from '@agentnomad/core';
 
 import {
   chosenAgent,
@@ -46,6 +46,7 @@ import {
 import {
   fromBundleFiles,
   localPathResolver,
+  toBundleFiles,
   preferLocalEquivalents,
   rawFiles,
 } from '../push/bundle-files.ts';
@@ -431,7 +432,12 @@ export function createPullPlanner(deps: PullDeps) {
     if (versionNote !== null) reporter.warn(versionNote);
 
     files = preferLocalEquivalents(entries, files, current, resolver);
-    const review = adapter.restorer.reviewRunnable(files, current);
+    // Both as a saved copy says them: a path of this PC may be written in several ways.
+    const asSaved = (from: readonly CollectedFile[]) =>
+      fromBundleFiles(toBundleFiles(from, resolver), resolver);
+    const review = adapter.restorer.reviewRunnable(asSaved(files), asSaved(current), {
+      replaces: options.conflict === 'overwrite',
+    });
     let declined = false;
     if (review.length > 0) {
       reporter.info(
@@ -649,11 +655,27 @@ export function createPullApplier(deps: PullApplyDeps) {
       ...(report.backups.length > 0 ? [`${String(report.backups.length)} backed up first`] : []),
     ];
     reporter.success(`Restored the ${name}: ${parts.join(', ')} (revision ${String(revision)}).`);
+    const beside = report.beside ?? [];
+    if (beside.length > 0) {
+      reporter.warn(
+        `Different here, so yours stays: ${beside.map(({ path }) => printableLine(path)).join(', ')}. The saved copy is next to it (…${INCOMING_MARKER}…): put them together and push without --yes, or pull with --overwrite to take the saved one.`,
+      );
+    }
 
     // Declined commands and files left unasked are noted, so a later push asks before
     // replacing them (T46, BUG-05).
-    await deps.localState().setRevision(adapter.id, setup.scopeKey, revision, {
-      partial: declined || planned.agentPlan.declined === true || notAsked.length > 0,
+    // With yours beside a newer one, a push that asks nothing would undo the newer one: until the
+    // copy next to it is gone, as then the two were put together. At the revision this PC had
+    // already, only its own edits differ.
+    const state = deps.localState();
+    const isNewer = (await state.revisionOf(adapter.id, setup.scopeKey)) !== revision;
+    const isOpen =
+      beside.length > 0 &&
+      (isNewer ||
+        ((await state.isPartial(adapter.id, setup.scopeKey)) &&
+          beside.some(({ isNew }) => !isNew)));
+    await state.setRevision(adapter.id, setup.scopeKey, revision, {
+      partial: declined || planned.agentPlan.declined === true || notAsked.length > 0 || isOpen,
       ...(planned.leftOut !== undefined && { leftOut: planned.leftOut }),
       ...(planned.hasPicked === true && { picked: true }),
     });
@@ -691,7 +713,18 @@ export function createPullApplier(deps: PullApplyDeps) {
         outcomes.push(await applyOne(planned, plan.conflictAnswer));
       }
       // The agents' follow-ups (plugins, programs), with the answers from the plan.
-      for (const planned of plan.restores) await planned.agentPlan.afterRestore({ reporter });
+      // Two setups of one agent say the same things about it: once is enough.
+      const said = new Set<string>();
+      const once = {
+        ...reporter,
+        info(message: string) {
+          if (!said.has(message)) reporter.info(message);
+          said.add(message);
+        },
+      };
+      for (const planned of plan.restores) {
+        await planned.agentPlan.afterRestore({ reporter: once });
+      }
       return outcomes;
     },
   };

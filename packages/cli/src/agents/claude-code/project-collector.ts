@@ -1,3 +1,4 @@
+import { hooksJsonIn } from './runnable-markdown.ts';
 import { isFile } from '../../system/files.ts';
 import type { CollectedFile, CollectOptions, Collector, ScopeTarget } from '../adapter.ts';
 import { underAnyFolder } from '../shared/bundle-paths.ts';
@@ -9,6 +10,7 @@ import {
   uniqueByPath,
 } from '../shared/file-gathering.ts';
 import type { ProgramCli } from '../shared/program-cli.ts';
+import { isGeneratedInSkillsPlugin } from './skills-dir-plugins.ts';
 import { findAutoMemory, repositoryRoot } from './auto-memory.ts';
 import { claudeJsonFileOf, projectClaudeJson, readClaudeJsonFile } from './claude-json-merge.ts';
 import {
@@ -75,6 +77,10 @@ export async function collectMemoryFolder(
 
 /** True when `bundlePath` is a never-synced project entry or inside one. */
 const isNeverSynced = underAnyFolder(PROJECT_NEVER_SYNCED);
+
+/** Left out of a walk: never-synced entries and what Claude Code generates in a plugin (T97). */
+const isLeftOut = (bundlePath: string) =>
+  isNeverSynced(bundlePath) || isGeneratedInSkillsPlugin(bundlePath);
 
 /**
  * A Claude Code project collector (T26). Bundle paths are relative to the project folder;
@@ -190,22 +196,20 @@ export function createClaudeCodeProjectCollector(options: ProjectCollectorOption
         : PROJECT_CLAUDE_FOLDERS;
       for (const name of folders) {
         found.push(
-          ...(await files.walk(path.join(claudeDir, name), `.claude/${name}`, isNeverSynced, seen)),
+          ...(await files.walk(path.join(claudeDir, name), `.claude/${name}`, isLeftOut, seen)),
         );
       }
 
       const skippedScript = onceEachScript(collectOptions.onSkipped);
-      for (const settings of PROJECT_SETTINGS_FILES) {
-        const file = found.find((entry) => entry.path === settings);
-        if (file)
-          found.push(
-            ...(await projectHookScriptFiles(
-              files,
-              projectDir,
-              new TextDecoder().decode(file.content),
-              skippedScript,
-            )),
-          );
+      const settingsJsons = [
+        ...found
+          .filter((file) => PROJECT_SETTINGS_FILES.includes(file.path))
+          .map((file) => new TextDecoder().decode(file.content)),
+        // Skills, commands and subagents have hooks of their own.
+        ...found.flatMap((file) => hooksJsonIn(file) ?? []),
+      ];
+      for (const json of settingsJsons) {
+        found.push(...(await projectHookScriptFiles(files, projectDir, json, skippedScript)));
       }
       found.push(...(await importedFiles(files, projectDir, found, collectOptions.onSkipped)));
       if (collectOptions.includeMemory) {

@@ -1,3 +1,5 @@
+import { settingsObject } from '../../system/json.ts';
+import { jsonFile } from '../shared/file-gathering.ts';
 import { sourceOsOf, windowsNameProblem } from '@agentnomad/core';
 
 import { freeSuffix } from '../../system/files.ts';
@@ -12,6 +14,7 @@ import type {
   ScopeTarget,
 } from '../adapter.ts';
 import { createFileWriter, sameForRestore, type MutableReport } from '../shared/file-writer.ts';
+import { readingsOf } from '../shared/moved-folder.ts';
 import { findAutoMemory, findSharedAutoMemory } from './auto-memory.ts';
 import {
   claudeJsonFileOf,
@@ -29,7 +32,9 @@ import {
   type MemoryFileNames,
 } from './claude-md-imports.ts';
 import { reviewRunnable } from './command-review.ts';
-import { GLOBAL_SETTINGS_FILES } from './global-paths.ts';
+import { GLOBAL_SETTINGS_FILES, JOINED_LISTS, WHOLE_SETTINGS } from './global-paths.ts';
+import { PLUGIN_SOURCE_SETTINGS } from './reviewed-settings.ts';
+import { hooksJsonIn } from './runnable-markdown.ts';
 import { hookScripts, projectHookScripts } from './hook-scripts.ts';
 import { PROJECT_SETTINGS_FILES, SHARED_AUTO_MEMORY } from './project-paths.ts';
 import {
@@ -40,7 +45,8 @@ import {
 } from './restore-rules.ts';
 import { isRedirectVariable } from './reviewed-settings.ts';
 import type { ClaudeRunningCheck } from './running-claude.ts';
-import { pathWords, settingsCommands } from './settings-commands.ts';
+import { pathWords } from '../shared/command-words.ts';
+import { settingsCommands } from './settings-commands.ts';
 
 /** What pull's plan step decided for this restore (T61). */
 interface ClaudeRestoreContext extends RestoreContext {
@@ -136,7 +142,12 @@ export function hooksForOtherOs(settingsJson: string, platform: NodeJS.Platform)
  */
 export function createClaudeCodeRestorer(options: RestorerOptions): ClaudeCodeRestorer {
   const os = sourceOsOf(options.platform);
-  const writer = createFileWriter(options);
+  const writer = createFileWriter({
+    ...options,
+    whole: WHOLE_SETTINGS,
+    joined: JOINED_LISTS,
+    mergesAsSaved: true,
+  });
   const { resolver, readExisting, writeAtomically, writeEntry, writeEach, refuse } = writer;
 
   const claudeJson = createClaudeJsonMerge({
@@ -148,6 +159,24 @@ export function createClaudeCodeRestorer(options: RestorerOptions): ClaudeCodeRe
     freeSuffix,
     ...(options.now && { now: options.now }),
   });
+
+  /**
+   * A settings file with the name this PC uses for where plugins come from: with both names in one
+   * file, Claude Code reads only the first (settings reference, "Marketplace key aliases").
+   */
+  async function inLocalWords(file: CollectedFile, nativePath: string): Promise<CollectedFile> {
+    const isSettings = [...GLOBAL_SETTINGS_FILES, ...PROJECT_SETTINGS_FILES].includes(file.path);
+    const existing = isSettings ? await readExisting(nativePath) : null;
+    const here = existing instanceof Uint8Array ? settingsObject(existing) : null;
+    const saved = here === null ? null : settingsObject(file.content);
+    const mine = PLUGIN_SOURCE_SETTINGS.find((key) => here?.[key] !== undefined);
+    const theirs = PLUGIN_SOURCE_SETTINGS.find((key) => saved?.[key] !== undefined);
+    if (saved === null || mine === undefined || theirs === undefined || mine === theirs)
+      return file;
+    const entries = Object.entries(saved).filter(([key]) => key !== mine);
+    const renamed = entries.map(([key, value]) => [key === theirs ? mine : key, value] as const);
+    return { ...file, content: jsonFile(file.path, Object.fromEntries(renamed)).content };
+  }
 
   /** The OS path of a destination, or `null` when it has no place on this PC. */
   async function nativePathOf(
@@ -216,15 +245,20 @@ export function createClaudeCodeRestorer(options: RestorerOptions): ClaudeCodeRe
     const scriptsIn = (settingsFiles: readonly string[], scriptsOf: (json: string) => string[]) =>
       new Set(
         incoming
-          .filter((entry) => settingsFiles.includes(entry.path))
-          .flatMap((entry) => scriptsOf(new TextDecoder().decode(entry.content))),
+          .flatMap((entry) =>
+            settingsFiles.includes(entry.path)
+              ? [new TextDecoder().decode(entry.content)]
+              : (hooksJsonIn(entry) ?? []),
+          )
+          .flatMap(scriptsOf),
       );
+    const readings = readingsOf(options, '.claude');
     const globalScripts = scriptsIn(GLOBAL_SETTINGS_FILES, (json) =>
-      hookScripts(json, options).map((script) => script.bundlePath),
+      readings.flatMap((each) => hookScripts(json, each).map((script) => script.bundlePath)),
     );
-    if (target.kind === 'global') {
-      const imported = await importedIn(incoming, options.baseDir, GLOBAL_MEMORY_FILES, (file) =>
-        globalImportPlace(file, options),
+    for (const each of target.kind === 'global' ? readings : []) {
+      const imported = await importedIn(incoming, each.baseDir, GLOBAL_MEMORY_FILES, (file) =>
+        globalImportPlace(file, each),
       );
       for (const bundlePath of imported) globalScripts.add(bundlePath);
     }
@@ -378,7 +412,7 @@ export function createClaudeCodeRestorer(options: RestorerOptions): ClaudeCodeRe
         }
         const note =
           destination.kind === 'auto-memory' || destination.kind === 'global-auto-memory';
-        await writeEntry(file, nativePath, ask, report, note);
+        await writeEntry(await inLocalWords(file, nativePath), nativePath, ask, report, note);
       }
 
       await writeEach(incoming, onConflict, report, restoreEntry);

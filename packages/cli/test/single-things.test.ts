@@ -1,4 +1,4 @@
-import { readFile, rm } from 'node:fs/promises';
+import { readdir, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { GLOBAL_SCOPE_KEY } from '@agentnomad/contracts';
@@ -439,4 +439,106 @@ describe('list --items', () => {
     expect(text).toMatch(/mcp\/github +github/);
     expect(await readFile(one.file('CLAUDE.md'), 'utf8')).toBe('old rules');
   });
+});
+
+// Several pushes and pulls each, which a busy PC needs more time for.
+describe('a file that differs here, and the pushes after it', { timeout: 30_000 }, () => {
+  const YES = { yes: true, global: true } as const;
+
+  it('yours stays beside the saved one, once, and a push that asks nothing does not undo it', async () => {
+    const server = fakeBundleServer();
+    const [one, two] = [pc('one', server), pc('two', server)];
+    await one.write('CLAUDE.md', 'old');
+    await one.push([], YES);
+    await two.pull([], YES);
+    await one.write('CLAUDE.md', 'new');
+    await one.push([], YES);
+    const first = await two.pull([], YES);
+    expect(first.lines.join('\n')).toContain('Different here, so yours stays: CLAUDE.md');
+    await two.pull([], YES);
+    const names = await readdir(two.base);
+    expect(names.filter((name) => name.includes('agentnomad-incoming'))).toHaveLength(1);
+    await expect(two.push([], YES)).rejects.toThrow('did not restore everything');
+    await two.pull([], { ...YES, conflict: 'overwrite' });
+    expect(await readText(join(two.base, 'CLAUDE.md'))).toBe('new');
+    await two.push([], YES);
+  });
+
+  it('your own edit at the same revision can be pushed, and so can two that were put together', async () => {
+    const server = fakeBundleServer();
+    const [one, two] = [pc('one', server), pc('two', server)];
+    await one.write('CLAUDE.md', 'old');
+    await one.push([], YES);
+    await two.pull([], YES);
+    await two.write('CLAUDE.md', 'mine');
+    await two.pull([], YES);
+    await two.push([], YES);
+
+    await one.pull([], { ...YES, conflict: 'overwrite' });
+    await one.write('CLAUDE.md', 'theirs');
+    await one.push([], YES);
+    await two.write('CLAUDE.md', 'mine 2');
+    const copies = async () =>
+      (await readdir(two.base)).filter((name) => name.includes('agentnomad-incoming'));
+    for (const name of await copies()) await rm(join(two.base, name));
+    await two.pull([], YES);
+    await two.pull([], YES);
+    await expect(two.push([], YES)).rejects.toThrow('did not restore everything');
+    // Put together by hand, and the copy is gone.
+    await two.write('CLAUDE.md', 'both');
+    for (const name of await copies()) await rm(join(two.base, name));
+    await two.pull([], YES);
+    await two.push([], YES);
+  });
+
+  it('other line endings alone are no change', async () => {
+    const server = fakeBundleServer();
+    const [one, two] = [pc('one', server), pc('two', server)];
+    const hook = {
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: '~/.claude/hooks/a.py' }] }] },
+    };
+    await one.writeJson('settings.json', hook);
+    await one.write('hooks/a.py', 'a\r\nb\r\n');
+    await one.write('CLAUDE.md', 'a\r\nb\r\n');
+    await one.push([], YES);
+    await two.pull([], { ...YES, allowCommands: true });
+    await two.write('CLAUDE.md', 'a\nb\n');
+    // As Git leaves it on Windows.
+    await two.write('hooks/a.py', 'a\r\nb\r\n');
+    const again = (await two.pull([], YES)).lines.join('\n');
+    expect(again).toContain('0 written');
+    expect(again).not.toContain('Skipped');
+    await two.push([], YES);
+  });
+
+  it.runIf(process.platform === 'win32')(
+    'a rule with this PC’s home folder is no news after an edit elsewhere',
+    async () => {
+      const server = fakeBundleServer();
+      const [one, two] = [pc('one', server), pc('two', server)];
+      const home = one.home
+        .replaceAll('\\', '/')
+        .replace(/^([A-Z]):/i, (_all, drive: string) => `/${drive.toLowerCase()}`);
+      const rule = `Read(/${home}/docs/**)`;
+      await one.write(
+        'settings.json',
+        JSON.stringify({ permissions: { allow: [rule], deny: [rule.replace('docs', 'keys')] } }),
+      );
+      await one.push([], YES);
+      await two.pull([], { ...YES, allowCommands: true });
+      const path = join(two.base, 'settings.json');
+      await writeTestFile(path, (await readText(path)).replace('{', '{"theme":"dark",'));
+      await two.push([], YES);
+      for (let round = 0; round < 2; round += 1) {
+        expect((await one.pull([], YES)).lines.join('\n')).not.toContain('Skipped');
+        await one.push([], YES);
+      }
+      const settings = JSON.parse(await readText(join(one.base, 'settings.json'))) as {
+        theme: string;
+        permissions: Record<string, string[]>;
+      };
+      expect(settings.theme).toBe('dark');
+      expect(settings.permissions['deny']).toEqual(['Read(~/keys/**)']);
+    },
+  );
 });

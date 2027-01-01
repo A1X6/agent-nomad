@@ -23,7 +23,11 @@ export interface SettingsFormat {
    * `text` changed so that it says `target`, with its comments and layout; `undefined` when it
    * cannot be, or has none worth keeping.
    */
-  edit(text: string, target: Record<string, unknown>): string | undefined;
+  edit(
+    text: string,
+    target: Record<string, unknown>,
+    ordered?: (path: readonly string[]) => boolean,
+  ): string | undefined;
 }
 
 const JSON_FORMAT: SettingsFormat = {
@@ -33,25 +37,32 @@ const JSON_FORMAT: SettingsFormat = {
   },
   write: (value) => `${JSON.stringify(value, null, 2)}\n`,
   // Plain JSON has no comments: it is written anew.
-  edit: (text, target) => (isStrictJson(text) ? undefined : editJsonText(text, target)),
+  edit: (text, target, ordered) =>
+    isStrictJson(text) ? undefined : editJsonText(text, target, ordered),
 };
 
 const TOML_FORMAT: SettingsFormat = {
   parse: parseTomlText,
   write: tomlText,
-  edit: editTomlText,
+  edit: (text, target) => editTomlText(text, target),
 };
 
 /** The format of a settings file by its name: TOML, else JSON (also with comments). */
 export const settingsFormatOf = (path: string): SettingsFormat =>
   /\.toml$/i.test(path) ? TOML_FORMAT : JSON_FORMAT;
 
-/** `value` as the text of the file `path`, with the comments of `before`, its older text. */
+/**
+ * `value` as the text of the file `path`, with the comments of `before`, its older text. `ordered`:
+ * the settings whose keys must keep the order they have in `value`.
+ */
 export function settingsText(
   path: string,
   value: Record<string, unknown>,
   before?: string,
+  ordered?: (path: readonly string[]) => boolean,
 ): string {
   const format = settingsFormatOf(path);
-  return (before === undefined ? undefined : format.edit(before, value)) ?? format.write(value);
+  return (
+    (before === undefined ? undefined : format.edit(before, value, ordered)) ?? format.write(value)
+  );
 }

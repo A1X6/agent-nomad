@@ -65,6 +65,7 @@ const HOME_FILES: Readonly<Record<string, string>> = {
 const PROJECT_FILES: Readonly<Record<string, string>> = {
   'AGENTS.md': 'chain-project-rules',
   'AGENTS.override.md': 'chain-project-override',
+  '.worktreeinclude': '.env.chain\n',
   '.codex/config.toml': 'model = "c" # chain-near\n',
   '.codex/agents/helper.toml': 'name = "chain-helper"',
   '.agents/skills/local/SKILL.md': 'chain-project-shared',

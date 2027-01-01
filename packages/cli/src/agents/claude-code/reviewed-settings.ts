@@ -80,7 +80,29 @@ const REDIRECT_VARIABLES = [
   'OTEL_LOG_TOOL_DETAILS',
   'OTEL_LOG_RAW_API_BODIES',
   'PATH',
+  // The address is made from it (its Microsoft Foundry page), who may read the telemetry, and
+  // whose login profiles are used.
+  'ANTHROPIC_FOUNDRY_RESOURCE',
+  'OTEL_EXPORTER_PROMETHEUS_HOST',
+  'ANTHROPIC_CONFIG_DIR',
+  'CLAUDE_CODE_GOOGLE_CREDENTIAL_HOSTS',
+  // Any certificate is accepted (its errors page).
+  'NODE_TLS_REJECT_UNAUTHORIZED',
+  // "Windows variables that pick the programs … for the processes Claude Code starts" (2.1.358).
+  'COMSPEC',
+  'PATHEXT',
+  'PSMODULEPATH',
+  'SYSTEMROOT',
+  'PROGRAMDATA',
+  'LOCALAPPDATA',
 ];
+
+/** A shell script whose contents run before each Bash command of Claude. */
+export const ENV_FILE_VARIABLE = 'CLAUDE_ENV_FILE';
+
+/** Names that take a safety question away, by how they are made: `…_RM_PROMPT`, `…_RM_DENY`. */
+const LOOSENING_VARIABLE =
+  /^CLAUDE_CODE_(\w*DANGEROUSLY\w*|DISABLE_\w*_RM_(PROMPT|DENY)|DISABLE_\w*TRUST_CHECK)$/;
 
 const REDIRECT_NAMES = new Set(REDIRECT_VARIABLES);
 
@@ -102,7 +124,16 @@ const PLUGIN_FOLDER_VARIABLES = [
 
 /** A settings `env` name the review shows: a redirect variable or the plugin folders. */
 export const isWatchedVariable = (name: string): boolean =>
-  isRedirectVariable(name) || PLUGIN_FOLDER_VARIABLES.includes(name.toUpperCase());
+  isRedirectVariable(name) ||
+  PLUGIN_FOLDER_VARIABLES.includes(name.toUpperCase()) ||
+  name.toUpperCase() === ENV_FILE_VARIABLE ||
+  LOOSENING_VARIABLE.test(name.toUpperCase());
+
+/** Limits of `permissions` that a `false` takes away. */
+export const LIMITS_OUTSIDE = [
+  'blockReadsOutsideWorkingDirectories',
+  'blockWritesOutsideWorkingDirectories',
+] as const;
 
 /**
  * Permission and sandbox settings that let Claude Code act without asking (T44, T55). Each
@@ -112,9 +143,45 @@ const LOOSENING_SETTINGS = [
   'permissions.defaultMode',
   'permissions.allow',
   'permissions.additionalDirectories',
+  ...LIMITS_OUTSIDE.map((key) => `permissions.${key}`),
   'sandbox',
   AUTO_MODE_SETTING,
   'enableAllProjectMcpServers',
+];
+
+/**
+ * The plugins a settings file turns on: Claude Code starts one whose source it knows by itself,
+ * installed or not (checked on 2.1.358), and a plugin may hold hooks and MCP servers.
+ */
+export const PLUGINS_SETTING = 'enabledPlugins';
+
+/** Where plugins come from, and the other name Claude Code reads it by; the first one counts. */
+export const PLUGIN_SOURCE_SETTINGS = ['extraKnownMarketplaces', 'additionalMarketplaces'] as const;
+
+/** Claude Code's own plugins, which a settings file only turns on or off. */
+export const BUILT_IN_MARKETPLACE = 'builtin';
+
+/** The answers a plugin got, which its hooks and servers are started with. */
+export const PLUGIN_ANSWERS_SETTING = 'pluginConfigs';
+
+/** Settings that open a session to others or skip a warning, by the value that does. */
+export const OPENING_SETTINGS: readonly {
+  readonly key: string;
+  readonly value: unknown;
+  readonly does: string;
+}[] = [
+  {
+    key: 'skipDangerousModePermissionPrompt',
+    value: true,
+    does: 'no warning before Claude stops asking',
+  },
+  { key: 'disableAllHooks', value: true, does: 'no hook runs, those that guard something too' },
+  { key: 'remoteControlAtStartup', value: true, does: 'every session can be controlled remotely' },
+  {
+    key: 'crossSessionInbound',
+    value: 'accept',
+    does: 'messages of your other sessions come in without asking',
+  },
 ];
 
 /** Everything above, for the drift check's watch list. */
@@ -125,6 +192,11 @@ export const WATCHED_SETTINGS: readonly string[] = [
   ...REDIRECT_VARIABLES,
   ...PLUGIN_FOLDER_VARIABLES,
   LOGIN_GATEWAY_SETTING,
+  PLUGINS_SETTING,
+  ...PLUGIN_SOURCE_SETTINGS,
+  PLUGIN_ANSWERS_SETTING,
+  ENV_FILE_VARIABLE,
+  ...OPENING_SETTINGS.map(({ key }) => key),
 ];
 
 /**

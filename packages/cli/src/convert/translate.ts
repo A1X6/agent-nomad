@@ -44,6 +44,7 @@ export interface Translation {
 function placeOf(part: PortablePart): string | null {
   switch (part.kind) {
     case 'instructions':
+    case 'worktree-files':
       return part.kind;
     case 'document':
       return `${part.kind} ${part.from} ${part.path}`.toLowerCase();
@@ -142,40 +143,41 @@ function holds(more: unknown, less: unknown): boolean {
 }
 
 /**
- * Whether the converted thing only adds to the saved one (an instruction file, a permission), so
- * taking it loses nothing and needs no question.
+ * Whether the converted thing only adds to the saved one (an instruction file, a permission, a
+ * denial in an agent), so taking it loses nothing and needs no question.
  */
-export function onlyAdds(entry: ListedItem, saved: SplitSetup): boolean {
+export function onlyAdds(to: Convertible, entry: ListedItem, saved: SplitSetup): boolean {
   const before = saved.items.find((item) => item.id === entry.item.id);
   return (
     before?.files.every((file) => {
       const now = entry.item.files.find((each) => each.path === file.path);
       if (now === undefined) return false;
-      if (sameContent(now, file)) return true;
+      if (sameContent(now, file) || to.translator.onlyStricter?.(now, file) === true) return true;
       const [more, less] = [now, file].map((each) => settingsObject(each.content, each.path));
       return more != null && less != null && holds(more, less);
     }) ?? false
   );
 }
 
-/** A thing in the shared form, as text; `null` when it has none. */
+/** A thing in the shared form, as text, with what that form cannot say; `null` when it has none. */
 function meaningOf(
   { translator }: Convertible,
   item: SetupItem,
   scope: ScopeTarget['kind'],
   all: readonly CollectedFile[],
-): string | null {
+): { readonly parts: string; readonly more: readonly string[] } | null {
   const read = translator.read(item, scope, all);
-  return 'reason' in read
-    ? null
-    : JSON.stringify(read.parts, (_key, value: unknown) =>
-        value instanceof Uint8Array ? Buffer.from(value).toString('base64') : value,
-      );
+  if ('reason' in read) return null;
+  const parts = JSON.stringify(read.parts, (_key, value: unknown) =>
+    value instanceof Uint8Array ? Buffer.from(value).toString('base64') : value,
+  );
+  return { parts, more: [...read.lost, ...(read.limits ?? [])] };
 }
 
 /**
  * Whether the converted thing and the saved one say the same in other words (spaces, quotes,
- * settings only the saved one has): then the saved one stays, without a question.
+ * settings only the saved one has): then the saved one stays, without a question. What only the
+ * converted one says, as a new denial, is a difference.
  */
 export function sameMeaning(
   to: Convertible,
@@ -185,11 +187,15 @@ export function sameMeaning(
   saved: SplitSetup,
 ): boolean {
   const before = saved.items.find((item) => item.id === entry.item.id);
-  const meaning = meaningOf(to, entry.item, scope, here.files);
+  if (before === undefined) return false;
+  // Beside all that is saved: a rule may name a server only the saved setup has.
+  const now = meaningOf(to, entry.item, scope, [...here.files, ...saved.files]);
+  const was = meaningOf(to, before, scope, saved.files);
   return (
-    before !== undefined &&
-    meaning !== null &&
-    meaning === meaningOf(to, before, scope, saved.files)
+    now !== null &&
+    was !== null &&
+    now.parts === was.parts &&
+    now.more.every((each) => was.more.includes(each))
   );
 }
 

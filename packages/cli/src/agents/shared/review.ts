@@ -1,4 +1,4 @@
-import type { ReviewedEntry, RunnableEntry } from '../adapter.ts';
+import type { CollectedFile, ReviewedEntry, RunnableEntry } from '../adapter.ts';
 
 /*
  * Showing what in a pulled setup runs programs, for any agent: one entry per thing, and which of
@@ -15,8 +15,11 @@ export function stable(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** Restored paths use forward slashes on Windows (T10), existing ones often backslashes. */
-export const slashes = (command: string) => command.replace(/\\/g, '/');
+/**
+ * Restored paths use forward slashes on Windows (T10), existing ones often backslashes, which JSON
+ * writes twice.
+ */
+export const slashes = (command: string) => command.replace(/\\+/g, '/');
 
 /** One thing that runs programs: the file it is in, what it is, what runs, and what is compared. */
 export const entry = (
@@ -36,7 +39,44 @@ export const entry = (
  * so pull still asks about it instead of leaving it out of the review.
  */
 export const unreadable = (file: string, label: string, value: unknown) =>
-  entry(file, `${label} (unreadable)`, stable(value), stable(value));
+  entry(file, `${label} (unreadable)`, stable(value), slashes(stable(value)));
+
+/** Something a file forbids, asks about or turns off: `setting` says it, in the words of `text`. */
+export interface Limit {
+  readonly setting: string;
+  readonly text: string;
+}
+
+/**
+ * The limits of this PC's files that are gone once the incoming ones are written: a list a merge
+ * replaces, and with `replaces` all that only the file here says.
+ */
+export function lostLimits(
+  incoming: readonly CollectedFile[],
+  current: readonly CollectedFile[],
+  limitsOf: (file: CollectedFile) => {
+    readonly has: ReadonlySet<string>;
+    readonly limits: readonly Limit[];
+  },
+  replaces: boolean,
+): ReviewedEntry[] {
+  const here = new Map(current.map((file) => [file.path, file]));
+  return incoming.flatMap((file) => {
+    const before = here.get(file.path);
+    if (before === undefined) return [];
+    const now = limitsOf(file);
+    const kept = new Set(now.limits.map(({ setting, text }) => slashes(`${setting} ${text}`)));
+    return limitsOf(before)
+      .limits.filter(
+        ({ setting, text }) =>
+          (replaces || now.has.has(setting)) && !kept.has(slashes(`${setting} ${text}`)),
+      )
+      .map(({ setting, text }) => ({
+        ...entry(file.path, `${setting} in ${file.path}`, `no longer: ${text}`),
+        change: 'changed' as const,
+      }));
+  });
+}
 
 /**
  * The entries that are not already on this PC exactly as they are. `isList`: labels many entries

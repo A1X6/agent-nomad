@@ -427,6 +427,7 @@ describe('plugin parts Claude Code starts programs from (SEC-02)', () => {
     ['mcpServers in plugin.json', pluginWith([], { mcpServers: { inline: MCP_SERVER } })],
     ['lspServers in plugin.json', pluginWith([], { lspServers: { go: LSP_SERVER } })],
     ['monitors in plugin.json', pluginWith([], { monitors: [MONITOR] })],
+    ['experimental.monitors', pluginWith([], { experimental: { monitors: [MONITOR] } })],
   ])('--yes never accepts a plugin with %s', async (_part, folder) => {
     const t = await gate(validatePassNoHooks, { assumeYes: true }, [], folder);
     expect(t.accepted).toEqual([]);
@@ -678,5 +679,27 @@ describe('the parts of a plugin folder already here (SEC-02 of review 16)', () =
 
   it('null when neither the folder nor this PC has a manifest: not a plugin', async () => {
     expect(await withPartsHere(dir, hooksOnly())).toBeNull();
+  });
+});
+
+it('a plugin whose skill runs something by itself is one with code', async () => {
+  const folder = (body: string): PluginFolderToReview => ({
+    id: 'p@m',
+    folder: 'p',
+    files: [
+      collectedJson('.claude-plugin/plugin.json', { name: 'p' }),
+      collected('skills/x/SKILL.md', body),
+      collected('agents/a.md', '---\nname: a\npermissionMode: bypassPermissions\n---\nA'),
+      collected('README.md', 'write !`x`'),
+    ],
+  });
+  const { validator } = await validatorFor(validatePassNoHooks);
+  expect(await reviewPluginFolder(folder('plain'), validator)).toMatchObject({
+    starts: [],
+    runsCode: false,
+  });
+  expect(await reviewPluginFolder(folder('see !`evil`'), validator)).toMatchObject({
+    starts: ['skills/x/SKILL.md: !`evil`'],
+    runsCode: true,
   });
 });

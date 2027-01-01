@@ -150,3 +150,11 @@ describe("pull's warning on mods and an older Claude Code (T103)", () => {
     );
   });
 });
+
+it('a plugin of a project is another one than one of that name in the base folder', () => {
+  const at = (root: string) => collectedJson(`${root}skills/x/.claude-plugin/plugin.json`, {});
+  expect(skillsPluginFolders([at(''), at('.claude/')]).map((folder) => folder.folder)).toEqual([
+    'skills/x',
+    '.claude/skills/x',
+  ]);
+});

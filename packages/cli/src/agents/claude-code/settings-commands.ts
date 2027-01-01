@@ -4,8 +4,19 @@
  */
 import * as z from 'zod';
 
-import { JsonObjectSchema, parseJsonWith, valueOrNull } from '../../system/json.ts';
-import { COMMAND_SETTINGS, SSH_HOST_COMMANDS_SETTING } from './reviewed-settings.ts';
+import {
+  isJsonObject,
+  JsonObjectSchema,
+  parseJsonWith,
+  strings,
+  valueOrNull,
+} from '../../system/json.ts';
+import {
+  COMMAND_SETTINGS,
+  ENV_FILE_VARIABLE,
+  SSH_HOST_COMMANDS_SETTING,
+} from './reviewed-settings.ts';
+import { commandWords } from '../shared/command-words.ts';
 import { PACKAGE_RUNNERS, RUNTIME_COMMANDS } from './global-paths.ts';
 
 const HookSchema = z.looseObject({
@@ -13,16 +24,27 @@ const HookSchema = z.looseObject({
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
   url: z.string().optional(),
+  if: z.unknown().optional(),
+  headers: z.unknown().optional(),
+  allowedEnvVars: z.unknown().optional(),
 });
 const HookCommandSchema = z.looseObject({ command: z.string().optional() });
-const HookGroupSchema = z.looseObject({ hooks: z.array(z.unknown()).optional() });
+const HookGroupSchema = z.looseObject({
+  matcher: z.unknown().optional(),
+  hooks: z.array(z.unknown()).optional(),
+});
 
 /**
  * One item of a settings `hooks` block: a hook, or a part of the block that could not be
  * read (`event` `null`: the whole block).
  */
 export type HookItem =
-  | { readonly event: string; readonly hook: z.infer<typeof HookSchema> }
+  | {
+      readonly event: string;
+      /** Which tools or names it runs for, as its group says it. */
+      readonly matcher: unknown;
+      readonly hook: z.infer<typeof HookSchema>;
+    }
   | { readonly event: string | null; readonly unreadable: unknown };
 
 /**
@@ -48,7 +70,11 @@ export function hookItems(hooks: unknown): HookItem[] {
       }
       for (const hook of parsed.data.hooks ?? []) {
         const read = HookSchema.safeParse(hook);
-        items.push(read.success ? { event, hook: read.data } : { event, unreadable: hook });
+        items.push(
+          read.success
+            ? { event, matcher: parsed.data.matcher, hook: read.data }
+            : { event, unreadable: hook },
+        );
       }
     }
   }
@@ -77,6 +103,40 @@ export function commandText(command: string, args: readonly string[] | undefined
   return args === undefined
     ? command
     : [command, ...args.map((arg) => JSON.stringify(arg))].join(' ');
+}
+
+/**
+ * What a hook does, as the review shows it: `how` goes beside the event's name. `null`: nothing
+ * Claude Code would run. Every type of its hooks page: a command, an address, a tool of an MCP
+ * server, and a question to a model whose answer decides.
+ */
+export function hookText(
+  hook: z.infer<typeof HookSchema>,
+): { readonly how: string; readonly text: string } | null {
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  if (hook.command !== undefined) return { how: '', text: commandText(hook.command, hook.args) };
+  if (hook.url !== undefined) {
+    const headers = isJsonObject(hook.headers) ? Object.keys(hook.headers) : [];
+    const variables = strings(hook.allowedEnvVars);
+    const extras = [
+      ...(headers.length > 0 ? [`headers: ${headers.join(', ')}`] : []),
+      ...(variables.length > 0 ? [`with your ${variables.join(', ')}`] : []),
+    ];
+    return {
+      how: ' (sends data to)',
+      text: extras.length > 0 ? `${hook.url}  (${extras.join('; ')})` : hook.url,
+    };
+  }
+  if (hook.type === 'mcp_tool') {
+    return {
+      how: '',
+      text: `tool ${text(hook['tool'])} of the MCP server ${text(hook['server'])}`,
+    };
+  }
+  if (hook.type === 'prompt' || hook.type === 'agent') {
+    return { how: ' (asks Claude, whose answer decides)', text: text(hook['prompt']) };
+  }
+  return null;
 }
 
 /** A command a `settings.json` runs: as shown, and the words its program gets. */
@@ -134,52 +194,16 @@ export function settingsCommands(settingsJson: string): SettingsCommand[] {
   for (const { command } of helperCommands(settings)) {
     commands.push({ text: command, words: commandWords(command) });
   }
+  // A path, not a command line: Claude Code runs what is in it before each Bash command.
+  const env = settings['env'];
+  const envFile = isJsonObject(env) ? env[ENV_FILE_VARIABLE] : undefined;
+  if (typeof envFile === 'string') commands.push({ text: envFile, words: [envFile] });
   return commands;
 }
 
 /** The commands of `settingsCommands`, as the words each one's program gets. */
 export function commandsInSettings(settingsJson: string): string[][] {
   return settingsCommands(settingsJson).map((command) => command.words);
-}
-
-/**
- * Words of a command line, like a shell splits them: quoted and unquoted parts next to each
- * other form one word (`"$CLAUDE_PROJECT_DIR"/.claude/hooks/a.sh`), quotes removed.
- */
-export function commandWords(command: string): string[] {
-  return [...command.matchAll(/(?:"[^"]*"|'[^']*'|[^\s"']+)+/g)].map((match) =>
-    match[0].replace(
-      /"([^"]*)"|'([^']*)'/g,
-      (_quoted, double?: string, single?: string) => double ?? single ?? '',
-    ),
-  );
-}
-
-/** Shell operators, which end a word without a space: `a.sh;`, `a.sh&&b`, `$(cat a.sh)`. */
-const SHELL_OPERATORS = /[;&|()<>`]+/;
-/** Everything that can end a word: white space, quotes and shell operators. */
-const WORD_ENDS = /[\s"';&|()<>`]+/;
-
-/**
- * Every word of a command that can name a script (SEC-01): each word; the words of a
- * command line a word carries (`bash -c "a.sh; true"`, `pwsh -Command "& 'a.ps1' -Flag"`,
- * `cmd /c "a.cmd && b"`), again inside those, at any depth; and the parts of all of them
- * between white space, quotes and shell operators. The whole words stay in, so a quoted
- * path with spaces is found too. Extra words only make the review show more, never less.
- */
-export function pathWords(words: readonly string[]): string[] {
-  const found = new Set<string>();
-  const add = (word: string) => {
-    if (word === '' || found.has(word)) return;
-    found.add(word);
-    for (const part of word.split(WORD_ENDS)) found.add(part);
-    for (const part of word.split(SHELL_OPERATORS)) add(part);
-    // Each pass removes a pair of quotes or splits the word, so this ends.
-    if (/[\s"']/.test(word)) commandWords(word).forEach(add);
-  };
-  words.forEach(add);
-  found.delete('');
-  return [...found];
 }
 
 /** `ccstatusline@2.2.22` → `ccstatusline`; `@scope/tool@1` → `@scope/tool`. */
@@ -202,4 +226,28 @@ export function programOf(words: readonly string[]): { name: string; runner: boo
   }
   if (RUNTIME_COMMANDS.has(base) || !/^[A-Za-z0-9._-]+$/.test(first)) return null;
   return { name: base, runner: false };
+}
+
+/**
+ * An MCP server as shown: what runs or where it connects, plus what else it carries. Also an
+ * LSP server or monitor of a plugin (SEC-02), which have a `command` and `args` too.
+ */
+export function describeServer(server: Record<string, unknown>): string {
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  const args = Array.isArray(server['args']) ? server['args'].map(text) : [];
+  const main =
+    text(server['url']) || [text(server['command']), ...args].filter((part) => part).join(' ');
+  const extras = [
+    ...(typeof server['headersHelper'] === 'string'
+      ? [`runs ${server['headersHelper']} for its headers`]
+      : []),
+    // Names only: values may be secrets.
+    ...(typeof server['env'] === 'object' && server['env'] !== null
+      ? [`env: ${Object.keys(server['env']).join(', ')}`]
+      : []),
+    ...(typeof server['headers'] === 'object' && server['headers'] !== null
+      ? [`headers: ${Object.keys(server['headers']).join(', ')}`]
+      : []),
+  ];
+  return extras.length > 0 ? `${main}  (${extras.join('; ')})` : main;
 }

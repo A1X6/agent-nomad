@@ -16,14 +16,26 @@ import type {
 import { foldedName, HOME_PREFIX } from '../shared/bundle-paths.ts';
 import { jsonFile, settingsFile } from '../shared/file-gathering.ts';
 import { readMarkdown, writeMarkdown } from '../shared/frontmatter.ts';
-import { addHooks, commandText, readHooks, scriptFiles, type HookFolder } from '../shared/hooks.ts';
+import {
+  addHooks,
+  commandText,
+  ownVariablesIn,
+  readHooks,
+  scriptFiles,
+  type HookFolder,
+} from '../shared/hooks.ts';
 import {
   fallbacksIn,
   isPlainName,
   leftOutSettings,
+  NOT_BY_ITSELF,
+  readWorktreeFiles,
   segments,
+  sharedCopy,
+  startedByUser,
   textFile,
   textOf,
+  WORKTREE_FILES,
 } from '../shared/translation.ts';
 import { configIn, HOOKS_PATHS, hooksOf, mcpServersIn } from './codex-config.ts';
 import { CODEX_PATHS } from './codex-paths.data.ts';
@@ -68,7 +80,6 @@ const configsIn = (files: readonly CollectedFile[]): Settings[] =>
 /** Where a skill says that only the user starts it. */
 const SKILL_POLICY = 'agents/openai.yaml';
 const ONLY_WHEN_ASKED = 'policy:\n  allow_implicit_invocation: false\n';
-const NOT_BY_ITSELF = 'disable-model-invocation';
 /** In the metadata of a skill that was a command: its name there. */
 const FROM_COMMAND = 'from-command';
 /** What stands for all that is typed after a command's name; a skill gets it as a message. */
@@ -127,11 +138,7 @@ function readSkill(item: SetupItem, root: string): Reading {
   }
   // The same in the way most agents write it, in the skill's own file.
   const said = settings?.[NOT_BY_ITSELF] === true;
-  const flagged = said
-    ? main.content
-    : new TextEncoder().encode(
-        textOf(main).replace(/^(\uFEFF?---[ \t]*\r?\n)/, `$1${NOT_BY_ITSELF}: true\n`),
-      );
+  const flagged = said ? main.content : startedByUser(main.content);
   return {
     parts: [
       {
@@ -231,6 +238,36 @@ function agentFile(path: string, settings: Settings, instructions: string): Coll
 
 // --- MCP servers ---
 
+/** What a server's own settings take from it or ask about, as rules others have too. */
+function toolLimits(
+  server: string,
+  from: { readonly disabled_tools: unknown; readonly tools: unknown; readonly approval: unknown },
+): { readonly part: PortablePart[]; readonly unsaid: Settings } {
+  const tools = Object.entries(isJsonObject(from.tools) ? from.tools : {});
+  const asks = (value: unknown) => isJsonObject(value) && value['approval_mode'] === 'prompt';
+  // `writes` asks for tools that are not marked as only reading, which no other agent can tell.
+  const asksForAll = from.approval === 'prompt' || from.approval === 'writes';
+  const rules: PortableRule[] = [
+    ...(asksForAll ? [{ effect: 'ask', action: { server, tool: null }, on: null } as const] : []),
+    ...tools
+      .filter(([, value]) => asks(value))
+      .map(([tool]) => ({ effect: 'ask', action: { server, tool }, on: null }) as const),
+    ...strings(from.disabled_tools).map(
+      (tool) => ({ effect: 'deny', action: { server, tool }, on: null }) as const,
+    ),
+  ];
+  return {
+    part: rules.length === 0 ? [] : [{ kind: 'permissions', rules }],
+    unsaid: {
+      ...(!asksForAll &&
+        from.approval !== undefined && { default_tools_approval_mode: from.approval }),
+      ...(tools.some(
+        ([, value]) => !asks(value) || Object.keys(isJsonObject(value) ? value : {}).length > 1,
+      ) && { tools: from.tools }),
+    },
+  };
+}
+
 const plain = (value: string): VariableText => [value];
 const variable = (name: string): VariableText => [{ variable: name }];
 
@@ -241,7 +278,10 @@ function readServer(item: SetupItem): Reading {
     .find(([each]) => each === name)?.[1];
   if (!isJsonObject(server)) return { reason: 'its settings cannot be read' };
   const { command, args, env, env_vars, url, http_headers, env_http_headers, ...more } = server;
-  const { bearer_token_env_var: token, oauth, scopes, enabled, ...others } = more;
+  const { bearer_token_env_var: token, oauth, scopes, enabled, ...rules } = more;
+  const { disabled_tools, tools, default_tools_approval_mode: approval, ...others } = rules;
+  const limits = toolLimits(name, { disabled_tools, tools, approval });
+  Object.assign(others, limits.unsaid);
   if (enabled === false) return { reason: 'it is turned off' };
   const table = (value: unknown) => Object.entries(isJsonObject(value) ? value : {});
   const passed = (Array.isArray(env_vars) ? (env_vars as unknown[]) : []).flatMap((each) =>
@@ -251,7 +291,13 @@ function readServer(item: SetupItem): Reading {
         ? strings([each['name']])
         : [],
   );
-  const lost = leftOutSettings(Object.keys(others));
+  const remote = (Array.isArray(env_vars) ? (env_vars as unknown[]) : []).flatMap((each) =>
+    isJsonObject(each) && each['source'] === 'remote' ? strings([each['name']]) : [],
+  );
+  const lost = [
+    ...leftOutSettings(Object.keys(others)),
+    ...(remote.length > 0 ? [`set ${remote.join(', ')} yourself: it is from another machine`] : []),
+  ];
   // Codex passes `${X}` on as it is; most agents would fill it in.
   if (JSON.stringify([command, args, env, url, http_headers] satisfies unknown[]).includes('${')) {
     lost.push('a ${NAME} in it is plain text in Codex, but is filled in there');
@@ -259,6 +305,7 @@ function readServer(item: SetupItem): Reading {
   if (typeof command === 'string') {
     return {
       parts: [
+        ...limits.part,
         {
           kind: 'server',
           name,
@@ -284,6 +331,7 @@ function readServer(item: SetupItem): Reading {
   };
   return {
     parts: [
+      ...limits.part,
       {
         kind: 'server',
         name,
@@ -318,6 +366,11 @@ const namesIn = (value: VariableText) =>
   value.flatMap((piece) => (typeof piece === 'string' ? [] : [piece.variable]));
 
 type ServerPart = Extract<PortablePart, { kind: 'server' }>;
+
+/** What a server may be called (codex-mcp at 0.180.0). */
+const SERVER_NAME = /^[a-zA-Z0-9_:@/.-]+$/;
+/** Seconds a hook at the end of a session gets at most (its hooks page). */
+const LAST_HOOK_SECONDS = 3;
 
 /** A server as Codex takes it, or why it cannot be; `notes`: what the user has to set. */
 function serverFor({
@@ -440,11 +493,22 @@ function readLimit(item: SetupItem): Reading | null {
 // --- hooks ---
 
 /** Codex's folder as a hook's command writes it, and a project's `.codex/`. */
-const HOOK_FOLDER: HookFolder = {
-  pattern:
-    /(?:(?:"\$\(git rev-parse --show-toplevel\)"|\$\(git rev-parse --show-toplevel\)|\{\{HOME\}\}|~|\$\{?HOME\}?|%USERPROFILE%)[\\/]\.codex|\$\{?CODEX_HOME\}?|%CODEX_HOME%)[\\/](?:hooks[\\/])?/g,
-  ownVariables: /CODEX_|PLUGIN_ROOT/,
+const HOOK_FOLDER: Readonly<Record<Scope, HookFolder>> = {
+  global: hookFolder(
+    /(?:(?:\{\{HOME\}\}|~|\$\{?HOME\}?|%USERPROFILE%)[\\/]\.codex|\$\{?CODEX_HOME\}?|%CODEX_HOME%)[\\/](?:hooks[\\/])?/g,
+  ),
+  project: hookFolder(
+    /(?:(?<![\w/\\.~}'-])(?:\.[\\/])?\.codex(?=[\\/]hooks[\\/])|(?:"\$\(git rev-parse --show-toplevel\)"|\$\(git rev-parse --show-toplevel\))[\\/]\.codex)[\\/](?:hooks[\\/])?/g,
+  ),
 };
+function hookFolder(pattern: RegExp): HookFolder {
+  return {
+    pattern,
+    name: /\.codex[\\/]/,
+    ownVariables: /CODEX_|PLUGIN_ROOT/,
+    hyphenIsPattern: true,
+  };
+}
 const PROJECT_HOOKS = '/.codex/hooks/';
 const projectHooks = (form: 'plain' | 'quoted') =>
   form === 'quoted'
@@ -452,22 +516,21 @@ const projectHooks = (form: 'plain' | 'quoted') =>
     : `$(git rev-parse --show-toplevel)${PROJECT_HOOKS}`;
 
 function readHookItem(item: SetupItem, scope: Scope): Reading {
-  const read = item.files.map((file) => readHooks(hooksOf(file), HOOK_FOLDER));
+  const read = item.files.map((file) => readHooks(hooksOf(file), HOOK_FOLDER[scope]));
   const hooks = read.flatMap((each) => each.hooks);
   const lost = [...new Set(read.flatMap((each) => each.lost))];
   if (hooks.length === 0) return { reason: lost.join('; ') || 'there is no hook in it' };
   const folder = `${own(scope)}hooks/`;
+  const scripts = item.files.filter((file) => file.path.startsWith(folder));
   return {
     parts: [
       {
         kind: 'hooks',
         hooks,
-        scripts: item.files
-          .filter((file) => file.path.startsWith(folder))
-          .map((file) => ({ ...file, path: file.path.slice(folder.length) })),
+        scripts: scripts.map((file) => ({ ...file, path: file.path.slice(folder.length) })),
       },
     ],
-    lost,
+    lost: [...lost, ...ownVariablesIn(scripts, /CODEX_[A-Z]+|PLUGIN_ROOT/)],
   };
 }
 
@@ -505,6 +568,8 @@ function write(
   /** Settings to write; what the saved copy has beside them stays its own. */
   const settings: Settings = {};
   const servers = new Map<string, Settings>();
+  /** Those that are saved already with other settings, which may stay. */
+  const differing = new Set<string>();
   const documents: { label: string; text: string }[] = [];
   let instructions: { label: string; text: string } | null = null;
   const denied: { label: string; rule: PortableRule }[] = [];
@@ -534,6 +599,13 @@ function write(
           refuse('Codex cannot read its SKILL.md');
           break;
         }
+        const shared = sharedCopy(saved, SHARED_SKILLS, part);
+        if (shared === 'other') {
+          refuse(
+            `your saved setup has another skill ${part.name} in ~/${SHARED_SKILLS}, which stays`,
+          );
+        }
+        if (shared !== 'none') break;
         let content = [...part.files];
         const replace = (path: string, body: string) => {
           content = [
@@ -625,7 +697,12 @@ function write(
         if (left.length > 0) lose(`left out: ${left.join(', ')}`);
         files.push(
           agentFile(
-            `${base}agents/${part.name}.toml`,
+            // The file that has an agent of this name already, so there are not two.
+            saved.find(
+              (file) =>
+                file.path.startsWith(`${base}agents/`) &&
+                settingsObject(file.content, file.path)?.['name'] === part.name,
+            )?.path ?? `${base}agents/${part.name}.toml`,
             {
               name: part.name,
               description: part.description ?? `The ${part.name} agent`,
@@ -637,15 +714,31 @@ function write(
         break;
       }
       case 'server': {
+        if (!SERVER_NAME.test(part.name)) {
+          refuse('Codex takes only letters, digits and _ - . : / @ in the name of a server');
+          break;
+        }
         const made = serverFor(part);
         if ('reason' in made) {
           refuse(made.reason);
           break;
         }
         for (const note of made.notes) lose(note);
-        servers.set(part.name, made.settings);
+        // The saved one when it only says more, so that what is denied below is added to it.
+        const [, mine] = mcpServersIn(savedConfig).find(([name]) => name === part.name) ?? [];
+        const saysAll =
+          isJsonObject(mine) &&
+          Object.entries(made.settings).every(
+            ([key, value]) =>
+              mine[key] !== undefined && canonicalJson(mine[key]) === canonicalJson(value),
+          );
+        if (mine !== undefined && !saysAll) differing.add(part.name);
+        servers.set(part.name, saysAll ? { ...mine } : made.settings);
         break;
       }
+      case 'worktree-files':
+        files.push(textFile(WORKTREE_FILES, part.text));
+        break;
       case 'permissions': {
         if (part.rules.some((rule) => rule.effect === 'allow')) {
           lose('its "allow" rules are left out: in Codex they also mean outside the sandbox');
@@ -654,10 +747,22 @@ function write(
         break;
       }
       case 'hooks': {
+        if (part.hooks.some(({ event }) => event === 'PreToolUse')) {
+          lose(
+            'in Codex a hook that answers "ask" lets the command go on: have it answer "deny" instead',
+          );
+        }
+        if (
+          part.hooks.some(
+            ({ event, timeout = 0 }) => event === 'SessionEnd' && timeout > LAST_HOOK_SECONDS,
+          )
+        ) {
+          lose(`Codex gives a SessionEnd hook at most ${String(LAST_HOOK_SECONDS)} seconds`);
+        }
         const inConfig = savedConfig['hooks'] !== undefined;
         const file = saved.find((each) => HOOKS_PATHS.has(each.path));
         const before = inConfig ? savedConfig['hooks'] : file === undefined ? {} : hooksOf(file);
-        const table = addHooks(before, part.hooks, ({ command }) =>
+        const table = addHooks(before, part.hooks, HOOK_FOLDER[scope], ({ command }) =>
           scope === 'global'
             ? { command: commandText(command, () => '{{HOME}}/.codex/hooks/') }
             : {
@@ -728,21 +833,41 @@ function write(
   const serverOf = (name: string): Settings | null => {
     const made = servers.get(name);
     if (made !== undefined) return made;
-    const [, mine] = mcpServersIn(savedConfig).find(([each]) => each === name) ?? [];
-    if (!isJsonObject(mine)) return null;
+    // Rules may name it as tools are named, with `_` for what is no letter or digit.
+    const isIt = (each: string) => each === name || each.replace(/[^\w-]/g, '_') === name;
+    const other = [...servers.keys()].find(isIt);
+    if (other !== undefined) return servers.get(other) ?? null;
+    const [its, mine] = mcpServersIn(savedConfig).find(([each]) => isIt(each)) ?? [];
+    if (its === undefined || !isJsonObject(mine)) return null;
     const copy = { ...mine };
-    servers.set(name, copy);
+    servers.set(its, copy);
     return copy;
   };
   for (const { label, rule } of denied) {
     const { action, effect, on } = rule;
+    // Said once, for reading.
+    if (
+      action === 'edit' &&
+      on !== null &&
+      denied.some(
+        ({ rule: each }) => each.action === 'read' && each.effect === effect && each.on === on,
+      )
+    ) {
+      continue;
+    }
     const lose = () =>
       lost.push({
         label,
-        reason: `set "${effect} ${typeof action === 'object' ? `${action.server} ${action.tool ?? ''}`.trim() : action}${on === null ? '' : ` ${on}`}" yourself: Codex has no such rule`,
+        reason: `Codex has no rule like "${effect} ${typeof action === 'object' ? `${action.server} ${action.tool ?? ''}`.trim() : action}${on === null ? '' : ` ${on}`}", so it does not hold there`,
       });
     if (typeof action === 'object') {
       const server = serverOf(action.server);
+      if (differing.has(action.server)) {
+        lost.push({
+          label,
+          reason: `"${effect} ${`${action.server} ${action.tool ?? ''}`.trim()}" is in the settings of that server, which differ from the saved ones: it holds only when they are replaced`,
+        });
+      }
       if (server === null) lose();
       else if (action.tool === null) {
         if (effect === 'deny') server['enabled'] = false;
@@ -777,7 +902,15 @@ function write(
     converted.add(id);
     lines.push(ruleText(effect, prefix));
   }
-  if (hasRules) files.push(textFile(rulesPath, `${lines.join('\n')}\n`));
+  if (hasRules) {
+    files.push(textFile(rulesPath, `${lines.join('\n')}\n`));
+    const label = denied[0]?.label ?? 'permissions';
+    lost.push({
+      label,
+      reason:
+        'Codex follows its rules only for commands it can take apart: not one with >, $(…), a variable or a loop',
+    });
+  }
 
   if (servers.size > 0) settings['mcp_servers'] = Object.fromEntries(servers);
   if (Object.keys(settings).length > 0) files.push(settingsFile(configPath, settings));
@@ -798,7 +931,7 @@ export const CODEX_TRANSLATOR: SetupTranslator = {
     if (id.startsWith('mcp/')) return readServer(item);
     if (id.startsWith('rules/')) return readRuleFile(item);
     if (id === 'hooks') return readHookItem(item, scope);
-    return readLimit(item) ?? { reason: whyItStays(item) };
+    return readLimit(item) ?? readWorktreeFiles(item) ?? { reason: whyItStays(item) };
   },
   write,
 };

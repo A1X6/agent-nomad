@@ -18,16 +18,38 @@ import { jsonFile } from '../shared/file-gathering.ts';
 import { readMarkdown, writeMarkdown } from '../shared/frontmatter.ts';
 import {
   fallbacksIn,
+  hasShellBlock,
+  isOn,
   isPlainName,
   leftOutSettings,
+  NOT_BY_ITSELF,
   segments,
+  startedByUser,
   textFile,
   textOf,
+  sharedCopy,
+  withSavedOf,
 } from '../shared/translation.ts';
+import { OPENCODE_ITEMS } from './setup-items.ts';
 import { CONFIG_PATHS, configIn, mcpServersIn } from './opencode-config.ts';
 import { OPENCODE_PATHS } from './opencode-paths.data.ts';
-import { BUILT_IN_AGENTS, STAYS, STAYS_OTHERWISE } from './opencode-translation.data.ts';
-import { actionName, readRule, rulesIn, writeRule, type OpencodeRule } from './permission-rules.ts';
+import {
+  BUILT_IN_AGENTS,
+  OWN_ACTIONS,
+  STAYS,
+  STAYS_OTHERWISE,
+} from './opencode-translation.data.ts';
+import {
+  actionName,
+  isBeyondPatterns,
+  isOfOneFolder,
+  onlyStricter,
+  readRule,
+  rulesOf,
+  sharedAction,
+  writeRule,
+  type OpencodeRule,
+} from './permission-rules.ts';
 import { isDocument } from './restore-rules.ts';
 
 /*
@@ -50,9 +72,18 @@ function whyItStays({ id, group }: SetupItem): string {
   );
 }
 
+/**
+ * The files in the order OpenCode puts their settings together: those of a project's `.opencode/` after
+ * those in its root (its config page), which is not their order in a saved copy.
+ */
+const inLoadOrder = (files: readonly CollectedFile[]): readonly CollectedFile[] => {
+  const isLater = (file: CollectedFile) => file.path.startsWith('.opencode/');
+  return [...files.filter((file) => !isLater(file)), ...files.filter(isLater)];
+};
+
 /** The settings in a thing's files, each file's part on its own. */
 const configsIn = (files: readonly CollectedFile[]) =>
-  files.flatMap((file) => {
+  inLoadOrder(files).flatMap((file) => {
     const config = configIn(file);
     return config === null ? [] : [config];
   });
@@ -131,6 +162,17 @@ function readInstructions(item: SetupItem, scope: Scope): Reading {
  * when one is given.
  */
 function readSkills(files: readonly CollectedFile[], root: string | null): Reading {
+  // OpenCode keeps such a skill out of the model's list, and one without a description too.
+  const inOwnWords = (content: Uint8Array): Uint8Array => {
+    const { settings } = readMarkdown(content);
+    if (settings === null) return content;
+    const { metadata, description } = settings;
+    const autoinvoke = isJsonObject(metadata) ? metadata['opencode/autoinvoke'] : undefined;
+    const isHidden = autoinvoke === undefined ? isOn(settings[NOT_BY_ITSELF]) : !isOn(autoinvoke);
+    return (isHidden || text(description) === undefined) && settings[NOT_BY_ITSELF] !== true
+      ? startedByUser(content)
+      : content;
+  };
   const mains = files.filter((file) => file.path.endsWith('/SKILL.md'));
   const folders = mains.map((file) => file.path.slice(0, -'SKILL.md'.length));
   const parts: PortablePart[] = folders.map((folder) => ({
@@ -140,7 +182,7 @@ function readSkills(files: readonly CollectedFile[], root: string | null): Readi
       .filter((file) => file.path.startsWith(folder))
       .map(({ path, content, executable }): SkillFile => ({
         path: path.slice(folder.length),
-        content,
+        content: path === `${folder}SKILL.md` ? inOwnWords(content) : content,
         executable,
       })),
   }));
@@ -154,19 +196,27 @@ function readSkills(files: readonly CollectedFile[], root: string | null): Readi
     parts.push({
       kind: 'skill',
       name: single,
-      files: [{ path: 'SKILL.md', content: file.content, executable: false }],
+      files: [{ path: 'SKILL.md', content: inOwnWords(file.content), executable: false }],
     });
   }
   return parts.length === 0 ? { reason: 'it has no SKILL.md' } : { parts, lost: [] };
 }
 
+interface Definition {
+  readonly name: string;
+  readonly settings: Readonly<Record<string, unknown>> | null;
+  readonly text: string;
+  /** In a file of its own, which counts after the settings of the same name. */
+  readonly isFile: boolean;
+}
+
 /** The Markdown files and settings that define agents or commands, by name. */
 function definitionsIn(
-  item: SetupItem,
+  item: Pick<SetupItem, 'files'>,
   folder: RegExp,
   keys: readonly string[],
   body: string,
-): { name: string; settings: Record<string, unknown> | null; text: string }[] {
+): Definition[] {
   return [
     ...item.files
       .filter((file) => folder.test(file.path) && /\.md$/i.test(file.path))
@@ -176,6 +226,7 @@ function definitionsIn(
           name: file.path.replace(folder, '').replace(/\.md$/i, ''),
           settings: read.settings === null ? null : { ...read.settings },
           text: read.body,
+          isFile: true,
         };
       }),
     ...configsIn(item.files).flatMap((config) =>
@@ -183,22 +234,26 @@ function definitionsIn(
         Object.entries(isJsonObject(config[key]) ? config[key] : {}).flatMap(([name, value]) => {
           if (!isJsonObject(value)) return [];
           const { [body]: prompt, ...settings } = value;
-          return [{ name, settings, text: typeof prompt === 'string' ? prompt : '' }];
+          return [
+            { name, settings, text: typeof prompt === 'string' ? prompt : '', isFile: false },
+          ];
         }),
       ),
     ),
   ];
 }
 
-function readCommands(item: SetupItem): Reading {
+const commandsIn = (files: readonly CollectedFile[]) =>
+  definitionsIn({ files }, /^(\.opencode\/)?commands?\//, ['commands', 'command'], 'template');
+
+function readCommands(item: SetupItem, all: readonly CollectedFile[]): Reading {
   const parts: PortablePart[] = [];
   const lost: string[] = [];
-  for (const { name, settings, text: body } of definitionsIn(
-    item,
-    /^(\.opencode\/)?commands?\//,
-    ['commands', 'command'],
-    'template',
-  )) {
+  for (const { name, settings, text: body, isFile } of commandsIn(item.files)) {
+    if (!isFile && commandsIn(all).some((each) => each.isFile && each.name === name)) {
+      lost.push('the file of this name takes its place');
+      continue;
+    }
     const prompt = withFiles(body, item.files);
     if (settings === null || prompt === null || !isPlainName(name)) {
       lost.push(`${name} cannot be read`);
@@ -215,6 +270,9 @@ function readCommands(item: SetupItem): Reading {
       ...((subagent ?? subtask) === true && { separate: true }),
     });
     lost.push(
+      ...(/\$[1-9]/.test(prompt)
+        ? ['in OpenCode its last $1, $2, … takes all that is left; there it is one word']
+        : []),
       ...leftOutSettings([
         ...Object.keys(others),
         ...(BUILT_IN_AGENTS.has(String(agent)) ? [`agent ${String(agent)}`] : []),
@@ -230,54 +288,129 @@ function accessOf(
   servers: readonly string[],
   setup: ReadonlySet<string>,
 ): { readonly access?: ToolAccess; readonly lost: readonly string[] } {
-  const [first] = rules;
-  const only = first?.action === '*' && first.resource === '*' && first.effect === 'deny';
+  // The last rule that denies everything starts anew: what stands before it counts no more.
+  const start = rules.findLastIndex((rule) => rule.action === '*' && rule.resource === '*');
+  const only = rules[start]?.effect === 'deny';
   const wanted = only ? 'allow' : 'deny';
   const actions = new Map<string, Action>();
+  const except = new Map<string, Action>();
   const lost: string[] = [];
-  for (const rule of only ? rules.slice(1) : rules) {
+  for (const rule of only ? rules.slice(start + 1) : rules) {
     const read = readRule(rule, servers);
+    const { action } = read ?? {};
     if (read !== null && read.on === null && rule.effect === wanted) {
       actions.set(JSON.stringify(read.action), read.action);
+    } else if (
+      only &&
+      read?.on === null &&
+      rule.effect === 'deny' &&
+      typeof action === 'object' &&
+      action.tool !== null &&
+      actions.has(JSON.stringify({ server: action.server, tool: null }))
+    ) {
+      // One tool less of a server it has.
+      except.set(JSON.stringify(action), action);
       // What `permissionsFor` writes beside a list of tools is no loss.
     } else if (
       !setup.has(canonicalJson(rule)) &&
-      !(only && (rule.action === 'execute' || rule.resource.startsWith('*.env')))
+      !(
+        only &&
+        (rule.action === 'execute' ||
+          (rule.action === 'read' &&
+            rule.effect === 'ask' &&
+            ['*.env', '*.env.*'].includes(rule.resource)))
+      )
     ) {
       lost.push(`${rule.effect} ${rule.action} ${rule.resource}`);
     }
   }
   return {
     ...((only || actions.size > 0) && {
-      access: { kind: only ? 'only' : 'without', actions: [...actions.values()] },
+      access: only
+        ? {
+            kind: 'only',
+            actions: [...actions.values()],
+            ...(except.size > 0 && { except: [...except.values()] }),
+          }
+        : { kind: 'without', actions: [...actions.values()] },
     }),
     lost: lost.length === 0 ? [] : [`its permissions "${lost.join('", "')}"`],
   };
 }
 
+/** Read on their own: the name and the rules. */
+const READ_APART: ReadonlySet<string> = new Set(['name', 'permissions', 'permission', 'tools']);
+const leftOf = (settings: Readonly<Record<string, unknown>>, keys: ReadonlySet<string>) =>
+  Object.fromEntries(Object.entries(settings).filter(([key]) => !keys.has(key)));
+
+/** One setting of version 2 makes the whole agent one of version 2 (its migration page). */
+const isVersion2 = (settings: Readonly<Record<string, unknown>>): boolean =>
+  ['permissions', 'request', 'system', 'disabled'].some((key) => settings[key] !== undefined);
+
+function agentRulesIn({ settings }: Definition): OpencodeRule[] {
+  const { permissions, permission, tools } = settings ?? {};
+  return rulesOf(isVersion2(settings ?? {}) ? { permissions } : { tools, permission });
+}
+
+const AGENT_KEYS = ['agents', 'agent', 'mode'] as const;
+const agentsIn = (files: readonly CollectedFile[]) =>
+  definitionsIn({ files }, AGENT_FOLDER, AGENT_KEYS, 'system').map((each) => ({
+    ...each,
+    name: text(each.settings?.['name']) ?? each.name,
+  }));
+
 function readAgents(
   item: SetupItem,
+  all: readonly CollectedFile[],
   servers: readonly string[],
   setup: ReadonlySet<string>,
 ): Reading {
   const parts: PortablePart[] = [];
   const lost: string[] = [];
-  for (const definition of definitionsIn(
-    item,
-    /^(\.opencode\/)?(agents?|modes?)\//,
-    ['agents', 'agent', 'mode'],
-    'system',
-  )) {
-    const { settings } = definition;
-    if (settings === null) return { reason: 'it cannot be read' };
-    const { name: given, description, mode, steps, color, disabled, ...rest } = settings;
-    const { permissions, permission, prompt: oldPrompt, model, hidden, ...others } = rest;
-    const name = text(given) ?? definition.name;
+  const limits: string[] = [];
+  const mine = agentsIn(item.files);
+  for (const name of new Set(mine.map((each) => each.name))) {
+    // All of one name are one agent: settings in the order they count, then the file.
+    const same = agentsIn(all).filter((each) => each.name === name);
+    const layers = [...same.filter((each) => !each.isFile), ...same.filter((each) => each.isFile)];
+    // It is read with the file when there is one.
+    if (layers.at(-1)?.isFile === true && !mine.some((each) => each.name === name && each.isFile)) {
+      return { parts: [], lost: [] };
+    }
+    if (layers.some((each) => each.settings === null)) return { reason: 'it cannot be read' };
+    const settings: Record<string, unknown> = Object.assign(
+      {},
+      ...layers.map((each) => each.settings),
+    ) as Record<string, unknown>;
+    const isNew = isVersion2(settings);
+    const { description, mode, color, disabled, disable, ...rest } = settings;
+    const { steps: newSteps, maxSteps, ...more } = leftOf(rest, READ_APART);
+    const { prompt: oldPrompt, model, hidden, ...others } = more;
+    const steps = newSteps ?? (isNew ? undefined : maxSteps);
     if (BUILT_IN_AGENTS.has(name)) return { reason: "it changes one of OpenCode's own agents" };
-    if (disabled === true) return { reason: 'it is turned off' };
-    const prompt = withFiles(definition.text || (text(oldPrompt) ?? ''), item.files);
+    if (disabled === true || (disable === true && !isNew)) return { reason: 'it is turned off' };
+    const words = layers.map((each) => each.text).findLast((each) => each !== '');
+    const prompt = withFiles(words ?? text(oldPrompt) ?? '', all);
     if (prompt === null || !isPlainName(name)) return { reason: 'it cannot be read' };
-    const { access, lost: rules } = accessOf(rulesIn(permissions ?? permission), servers, setup);
+    const given_ = layers.flatMap(agentRulesIn);
+    const unsaid = given_.filter(
+      (rule) =>
+        rule.effect === 'deny' &&
+        rule.resource === '*' &&
+        rule.action !== '*' &&
+        !OWN_ACTIONS.has(rule.action) &&
+        !setup.has(canonicalJson(rule)) &&
+        readRule(rule, servers) === null,
+    );
+    // No other agent can keep one from tools by such a pattern.
+    if (unsaid.length > 0) {
+      const names = unsaid.map((rule) => rule.action).join(', ');
+      return { reason: `it may not use ${names}, which cannot be said there` };
+    }
+    const { access, lost: rules } = accessOf(given_, servers, setup);
+    limits.push(
+      ...given_.filter((rule) => rule.effect !== 'allow').map((rule) => canonicalJson(rule)),
+    );
     parts.push({
       kind: 'agent',
       name,
@@ -289,7 +422,8 @@ function readAgents(
     });
     lost.push(
       ...rules,
-      ...(mode === 'primary' || mode === 'all' ? ['there it is a subagent, not a main one'] : []),
+      // One that says nothing is a main one (its agents page).
+      ...(mode === 'subagent' ? [] : ['there it is a subagent, not a main one']),
       ...leftOutSettings([
         ...(model === undefined ? [] : ['model']),
         ...(hidden === undefined ? [] : ['hidden']),
@@ -297,20 +431,28 @@ function readAgents(
       ]),
     );
   }
-  return parts.length === 0 ? { reason: 'it cannot be read' } : { parts, lost };
+  return parts.length === 0 ? { reason: 'it cannot be read' } : { parts, lost, limits };
 }
 
 function readServer(item: SetupItem): Reading {
   const name = item.id.slice('mcp/'.length);
   const server = configsIn(item.files)
     .flatMap(mcpServersIn)
-    .find((each) => each.name === name)?.server;
+    // Of several files the last one counts.
+    .findLast((each) => each.name === name)?.server;
   if (!isJsonObject(server)) return { reason: 'its settings cannot be read' };
   if (JSON.stringify(server).includes('{file:')) {
     return { reason: 'it reads a file with {file:…}, which only OpenCode does' };
   }
   const { type, command, environment, url, headers, oauth, disabled, enabled, ...others } = server;
   if (disabled === true || enabled === false) return { reason: 'it is turned off' };
+  const notes = [
+    // OpenCode passes `${X}` on as it is; Claude Code would fill it in.
+    ...(JSON.stringify([command, environment, url, headers] satisfies unknown[]).includes('${')
+      ? ['a ${NAME} in it is plain text in OpenCode, but may be filled in there']
+      : []),
+    ...(oauth === false ? ['left out: oauth = false'] : []),
+  ];
   if (type === 'local' && strings(command).length > 0) {
     return {
       parts: [
@@ -324,7 +466,7 @@ function readServer(item: SetupItem): Reading {
           },
         },
       ],
-      lost: leftOutSettings(Object.keys(others)),
+      lost: [...notes, ...leftOutSettings(Object.keys(others))],
     };
   }
   if (type !== 'remote' || typeof url !== 'string') return { reason: 'it cannot be read' };
@@ -347,10 +489,13 @@ function readServer(item: SetupItem): Reading {
         },
       },
     ],
-    lost: leftOutSettings([
-      ...Object.keys(others),
-      ...Object.keys(rest).map((key) => `oauth.${key}`),
-    ]),
+    lost: [
+      ...notes,
+      ...leftOutSettings([
+        ...Object.keys(others),
+        ...Object.keys(rest).map((key) => `oauth.${key}`),
+      ]),
+    ],
   };
 }
 
@@ -359,29 +504,42 @@ function readServer(item: SetupItem): Reading {
  * rules with an exception after them are named and left to the user, never made looser.
  */
 function readPermissions(item: SetupItem, servers: readonly string[]): Reading {
-  const all = configsIn(item.files).flatMap((config) =>
-    rulesIn(config['permissions'] ?? config['permission']),
-  );
+  const all = configsIn(item.files).flatMap((config) => rulesOf(config));
   const rules: PortableRule[] = [];
   const lost: string[] = [];
   const covers = (rule: OpencodeRule, action: string) =>
     rule.action === action || rule.action === '*' || action === '*';
-  const mixed = new Set(
+  /** Whether a later rule allows some of what this one asks about or denies. */
+  const isUndone = (rule: OpencodeRule) =>
+    rule.effect !== 'allow' &&
     all
-      .filter(
-        (rule, index) =>
-          rule.effect !== 'allow' &&
-          all
-            .slice(index + 1)
-            .some((later) => later.effect === 'allow' && covers(later, rule.action)),
-      )
-      .map((rule) => rule.action),
-  );
-  for (const rule of all) {
-    const read = [...mixed].some((action) => covers(rule, action)) ? null : readRule(rule, servers);
+      .slice(all.indexOf(rule) + 1)
+      .some((later) => later.effect === 'allow' && covers(later, rule.action));
+  const mixed = new Set(all.filter(isUndone).map((rule) => rule.action));
+  // `x` beside `x/*` is a folder with all in it, which one rule says elsewhere.
+  const ids = new Set(all.map((rule) => canonicalJson(rule)));
+  const isInside = (rule: OpencodeRule) =>
+    rule.resource.endsWith('/*') &&
+    ['read', 'edit'].includes(rule.action) &&
+    ids.has(canonicalJson({ ...rule, resource: rule.resource.slice(0, -2) }));
+  for (const rule of all.filter((each) => !isInside(each))) {
+    // What nothing allows after it holds whatever stands before it.
+    const isUnclear =
+      rule.effect === 'allow' ? [...mixed].some((action) => covers(rule, action)) : isUndone(rule);
+    const whole = isUnclear ? null : readRule(rule, servers);
+    // `x` beside `*/x` is how one for any folder of the project is written here.
+    const isOfProject =
+      rule.resource.startsWith('*/') &&
+      ids.has(canonicalJson({ ...rule, resource: rule.resource.slice(2) }));
+    const read =
+      whole !== null && isOfProject && whole.on?.startsWith('/**/') === true
+        ? { ...whole, on: whole.on.slice(1) }
+        : whole;
     const everything = read !== null && read.on === null && read.effect === 'allow';
-    if (read !== null && !everything) rules.push(read);
-    else lost.push(`set "${rule.effect} ${rule.action} ${rule.resource}" yourself there`);
+    if (read !== null && !everything) {
+      const id = canonicalJson(read);
+      if (!rules.some((each) => canonicalJson(each) === id)) rules.push(read);
+    } else lost.push(`set "${rule.effect} ${rule.action} ${rule.resource}" yourself there`);
   }
   return {
     parts: rules.length === 0 ? [] : [{ kind: 'permissions', rules }],
@@ -417,7 +575,7 @@ function permissionsFor(access: ToolAccess, strict: readonly OpencodeRule[]): Op
   });
   if (access.kind === 'without') return access.actions.map(all('deny'));
   const has = (action: Action) => access.actions.includes(action);
-  const names = new Set(access.actions.map(actionName));
+  const names = access.actions.map(actionName);
   return [
     { action: '*', resource: '*', effect: 'deny' },
     ...access.actions.map(all('allow')),
@@ -431,8 +589,16 @@ function permissionsFor(access: ToolAccess, strict: readonly OpencodeRule[]): Op
       : []),
     // Web pages are fetched from inside Code Mode, which is an action of its own (2.7.0).
     ...(has('web-fetch') ? [{ action: 'execute', resource: '*', effect: 'allow' as const }] : []),
-    // One that asks counts only for a tool it has: for another it would undo the first rule.
-    ...strict.filter((rule) => rule.effect === 'deny' || names.has(rule.action)),
+    // One that asks counts only for the tools it has: for another it would undo the first rule.
+    ...strict.flatMap((rule) =>
+      rule.effect === 'deny'
+        ? [rule]
+        : names.flatMap((name) => {
+            const action = sharedAction(rule.action, name);
+            return action === null ? [] : [{ ...rule, action }];
+          }),
+    ),
+    ...(access.except ?? []).map(all('deny')),
   ];
 }
 
@@ -444,31 +610,39 @@ function write(
   const files: CollectedFile[] = [];
   const lost: WritingNote[] = [];
   const base = own(scope);
-  const configs = saved.flatMap((file) => {
+  const configs = inLoadOrder(saved).flatMap((file) => {
     const config = CONFIG_PATHS.has(file.path) ? configIn(file) : null;
     return config === null ? [] : [{ path: file.path, config }];
   });
   /** Settings to write, by file: beside what the saved copy has of the same kind. */
   const written = new Map<string, Record<string, unknown>>();
-  const fileFor = (holds: (config: Record<string, unknown>) => boolean) => {
-    const path =
-      configs.find(({ config }) => holds(config))?.path ?? configs[0]?.path ?? 'opencode.json';
-    const settings = written.get(path) ?? {};
+  const settingsAt = (path: string) => {
+    // With its schema line, as the saved one has it: then only what is added differs.
+    const schema = configs.find((each) => each.path === path)?.config['$schema'];
+    const settings = written.get(path) ?? (schema === undefined ? {} : { $schema: schema });
     written.set(path, settings);
     return settings;
   };
+  const mainPath = configs[0]?.path ?? 'opencode.json';
+  const fileFor = (holds: (config: Record<string, unknown>) => boolean) =>
+    settingsAt(configs.findLast(({ config }) => holds(config))?.path ?? mainPath);
   const entries: string[] = [];
-  const rulesOf = (effect: PortableRule['effect']) =>
+  /** Whether the saved settings define one of this name, which a file would change or replace. */
+  const isInSettings = (keys: readonly string[], name: string) =>
+    configs.some(({ config }) =>
+      keys.some((key) => isJsonObject(config[key]) && Object.hasOwn(config[key], name)),
+    );
+  const newRules = (effect: PortableRule['effect']) =>
     parts.flatMap(({ part }) =>
       part.kind === 'permissions'
-        ? part.rules.filter((rule) => rule.effect === effect).flatMap(writeRule)
+        ? part.rules
+            .filter((rule) => rule.effect === effect && !isBeyondPatterns(rule))
+            .flatMap(writeRule)
         : [],
     );
-  const savedRules = configs.flatMap(({ config }) =>
-    rulesIn(config['permissions'] ?? config['permission']),
-  );
+  const savedRules = configs.flatMap(({ config }) => rulesOf(config));
   /** The last rule that matches wins: see `inOrder`. */
-  const strict = inOrder(rulesOf('ask'), savedRules, rulesOf('deny')).filter(
+  const strict = inOrder(newRules('ask'), savedRules, newRules('deny')).filter(
     (rule) => rule.effect !== 'allow',
   );
 
@@ -493,15 +667,33 @@ function write(
         break;
       }
       case 'skill':
+        if (sharedCopy(saved, SHARED_SKILLS, part) !== 'none') {
+          if (sharedCopy(saved, SHARED_SKILLS, part) === 'other') {
+            refuse(
+              `your saved setup has another skill ${part.name} in ~/${SHARED_SKILLS}, which stays`,
+            );
+          }
+          break;
+        }
         for (const file of part.files) {
           files.push({ ...file, path: `${base}skills/${part.name}/${file.path}` });
         }
         break;
       case 'command': {
+        if (isInSettings(['commands', 'command'], part.name)) {
+          refuse('your saved settings have a command of this name, which stays');
+          break;
+        }
         if (
           part.prompt.some((piece) => typeof piece === 'string' && /\$(\d|ARGUMENTS)/.test(piece))
         )
           lose('a plain $1 or $ARGUMENTS in its text counts as an argument there');
+        if (part.prompt.some((piece) => typeof piece === 'object' && piece.argument !== 'all')) {
+          lose('the last of its $1, $2, … takes all that is left there');
+        }
+        if (hasShellBlock(part.prompt)) {
+          lose('its !`commands` run there without asking, whatever your permissions say');
+        }
         files.push(
           textFile(
             `${base}commands/${part.name}.md`,
@@ -522,9 +714,18 @@ function write(
           refuse(`OpenCode has an agent called ${part.name} of its own; give yours another name`);
           break;
         }
+        if (
+          isInSettings(AGENT_KEYS, part.name) &&
+          !saved.some((file) => isAgentFile(file.path) && agentNameOf(file) === part.name)
+        ) {
+          refuse('your saved settings have an agent of this name, which stays');
+          break;
+        }
         files.push(
           textFile(
-            `${base}agents/${part.name}.md`,
+            // The file that has an agent of this name already, so there are not two.
+            saved.find((file) => isAgentFile(file.path) && agentNameOf(file) === part.name)?.path ??
+              `${base}agents/${part.name}.md`,
             writeMarkdown(
               {
                 description: part.description,
@@ -586,6 +787,7 @@ function write(
         break;
       }
       case 'hooks':
+      case 'worktree-files':
         // Named by `lacks`.
         break;
       case 'permissions': {
@@ -594,13 +796,25 @@ function write(
             'its "allow" rules are not needed: OpenCode allows what no rule asks about or denies',
           );
         }
+        const limits = part.rules.filter((rule) => rule.effect !== 'allow');
+        for (const rule of limits.filter(isBeyondPatterns)) {
+          lose(`set "${rule.effect} ${actionName(rule.action)} ${rule.on ?? '*'}" yourself there`);
+        }
+        if (limits.some(isOfOneFolder)) {
+          lose(
+            'OpenCode checks a file of the open project by its path inside it: a rule for a folder (~/x) does not count while that folder is the open one',
+          );
+        }
+        if (part.rules.some((rule) => rule.effect !== 'allow' && rule.action === 'read')) {
+          lose('searching (grep) and commands can still show what is in files it may not read');
+        }
         break;
       }
     }
   }
 
   /** Adds to a list the saved copy may have, in its file, so nothing of it is lost. */
-  const addTo = (key: string, before: readonly unknown[], after: readonly unknown[]) => {
+  const addTo = (key: string, added: readonly unknown[]) => {
     const list = configs.flatMap(({ config }) =>
       Array.isArray(config[key]) ? (config[key] as unknown[]) : [],
     );
@@ -611,35 +825,110 @@ function write(
       known.add(id);
       return true;
     };
-    if (before.length + after.length === 0) return;
-    const holder = configs.find(({ config }) => Array.isArray(config[key]))?.config[key];
-    const mine = Array.isArray(holder) ? (holder as unknown[]) : [];
-    const settings = fileFor((config) => Array.isArray(config[key]));
-    settings[key] = [...before.filter(isNew), ...mine, ...after.filter(isNew)];
+    if (added.length === 0) return;
+    // The lists of all files are one thing, so those of the others are written again as they are.
+    const holders = configs.filter(({ config }) => Array.isArray(config[key]));
+    for (const { path, config } of holders) settingsAt(path)[key] = config[key];
+    const settings = settingsAt(holders[0]?.path ?? mainPath);
+    const mine = Array.isArray(settings[key]) ? (settings[key] as unknown[]) : [];
+    settings[key] = [...mine, ...added.filter(isNew)];
   };
-  addTo('instructions', [], entries);
-  addTo('permissions', rulesOf('ask'), rulesOf('deny'));
-  const asked = new Set(rulesOf('ask').map(({ action }) => action));
+  addTo('instructions', entries);
+  const permissionsLabel =
+    parts.find(({ part }) => part.kind === 'permissions')?.label ?? 'permissions';
+  const [asks, denials] = [newRules('ask'), newRules('deny')];
+  if (asks.length + denials.length > 0) {
+    // The rules of all files are one list: what asks goes into the first, what denies into the last.
+    const holders = configs.filter(
+      ({ config }) => config['permissions'] !== undefined || rulesOf(config).length > 0,
+    );
+    const first = holders[0]?.path ?? mainPath;
+    const last = holders.at(-1)?.path ?? first;
+    for (const { path, config } of holders) {
+      if (Array.isArray(config['permissions'])) {
+        settingsAt(path)['permissions'] = config['permissions'];
+      }
+    }
+    for (const path of new Set([first, last])) {
+      const config = configs.find((each) => each.path === path)?.config ?? {};
+      settingsAt(path)['permissions'] = inOrder(
+        path === first ? asks : [],
+        rulesOf(config),
+        path === last ? denials : [],
+      );
+    }
+  }
   if (
     savedRules.some(
       (rule) =>
         rule.effect === 'allow' &&
-        (asked.has(rule.action) || (rule.action === '*' && asked.size > 0)),
+        asks.some((ask) => sharedAction(rule.action, ask.action) !== null),
     )
   ) {
-    const label = parts.find(({ part }) => part.kind === 'permissions')?.label ?? 'permissions';
     lost.push({
-      label,
+      label: permissionsLabel,
       reason:
         'the saved OpenCode permissions allow some of what it asks about, and stay as they are',
     });
   }
+  // Agents with rules of their own count after the setup's, so new ones must be in them as well.
+  const isBehind = (agent: Definition): boolean => {
+    const mine = agentRulesIn(agent);
+    const ids = new Set(mine.map((rule) => canonicalJson(rule)));
+    const isWeaker = (each: OpencodeRule, rule: OpencodeRule) =>
+      each.effect === 'allow' || (each.effect === 'ask' && rule.effect === 'deny');
+    return [...asks, ...denials].some(
+      (rule) =>
+        !ids.has(canonicalJson(rule)) &&
+        mine.some(
+          (each) => isWeaker(each, rule) && sharedAction(each.action, rule.action) !== null,
+        ),
+    );
+  };
+  const stay = saved.filter((file) => !files.some((each) => each.path === file.path));
+  const behind = [
+    ...new Set(
+      agentsIn(stay)
+        .filter(isBehind)
+        .map(({ name }) => name),
+    ),
+  ];
+  if (behind.length > 0) {
+    lost.push({
+      label: permissionsLabel,
+      reason: `the saved agents ${behind.join(', ')} have permissions of their own, which count first: convert them too, or add these there`,
+    });
+  }
+
   for (const [path, settings] of written) files.push(jsonFile(path, settings));
-  return { files, lost };
+  return { files: withSavedOf(OPENCODE_ITEMS, ['settings/instructions'], files, saved), lost };
+}
+
+const AGENT_FOLDER = /^(\.opencode\/)?(agents?|modes?)\//;
+const isAgentFile = (path: string) => AGENT_FOLDER.test(path) && /\.md$/i.test(path);
+const agentNameOf = (file: CollectedFile): string =>
+  text(readMarkdown(file.content).settings?.['name']) ??
+  file.path.replace(AGENT_FOLDER, '').replace(/\.md$/i, '');
+
+/** Whether an agent's file only got more rules that forbid or ask. */
+function isStricterAgent(now: CollectedFile, saved: CollectedFile): boolean {
+  if (!/\.md$/i.test(now.path)) return false;
+  const [mine, before] = [now, saved].map((file) => readMarkdown(file.content));
+  if (mine?.settings == null || before?.settings == null || mine.body !== before.body) return false;
+  const { permissions: rules, ...settings } = mine.settings;
+  const { permissions: old, ...oldSettings } = before.settings;
+  return (
+    canonicalJson(settings) === canonicalJson(oldSettings) &&
+    onlyStricter(rulesOf({ permissions: rules }), rulesOf({ permissions: old }))
+  );
 }
 
 export const OPENCODE_TRANSLATOR: SetupTranslator = {
-  lacks: { hooks: 'in OpenCode a hook is a plugin, which is a program of its own' },
+  onlyStricter: isStricterAgent,
+  lacks: {
+    hooks: 'in OpenCode a hook is a plugin, which is a program of its own',
+    'worktree-files': 'OpenCode has no list of files for a new worktree',
+  },
   note: 'OpenCode runs commands and changes files without asking, unless a permission of yours says otherwise.',
   read(item, scope, all) {
     const { id } = item;
@@ -653,7 +942,7 @@ export const OPENCODE_TRANSLATOR: SetupTranslator = {
         : { parts: [{ kind: 'instructions', text: textOf(file) }], lost: [] };
     }
     if (id === 'settings/instructions') return readInstructions(item, scope);
-    if (id === 'settings/permissions' || id === 'settings/permission') {
+    if (['settings/permissions', 'settings/permission', 'settings/tools'].includes(id)) {
       return readPermissions(item, servers);
     }
     if (id === 'settings/skills') return readSkills(item.files, null);
@@ -667,12 +956,10 @@ export const OPENCODE_TRANSLATOR: SetupTranslator = {
         scope === 'global' ? HOME_PREFIX + SHARED_SKILLS : SHARED_SKILLS,
       );
     }
-    if (id.startsWith('commands/')) return readCommands(item);
+    if (id.startsWith('commands/')) return readCommands(item, all);
     if (id.startsWith('agents/') || id.startsWith('modes/')) {
-      const setup = configsIn(all).flatMap((config) =>
-        rulesIn(config['permissions'] ?? config['permission']),
-      );
-      return readAgents(item, servers, new Set(setup.map((rule) => canonicalJson(rule))));
+      const setup = configsIn(all).flatMap((config) => rulesOf(config));
+      return readAgents(item, all, servers, new Set(setup.map((rule) => canonicalJson(rule))));
     }
     if (id.startsWith('mcp/')) return readServer(item);
     return { reason: whyItStays(item) };

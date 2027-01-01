@@ -8,6 +8,7 @@ import type { AgentAdapter, EnvReferenceFiles, ScopeTarget } from '../adapter.ts
 import { agentVersionNotice, compareVersions } from '../notices.ts';
 import { nodeDetectorSystem, pathsOf } from '../shared/detector-system.ts';
 import { findGit } from '../shared/folder-files.ts';
+import { movedFolderNote } from '../shared/moved-folder.ts';
 import { createProgramCli } from '../shared/program-cli.ts';
 import { CHATS_GROUP } from '../shared/saved-chats.ts';
 import { chatIdOf, chatsNote, collectChats, planChats } from './chats.ts';
@@ -64,6 +65,7 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
     homedir: options.homedir,
     platform: options.platform,
   };
+  const folder = { ...context, displayName: 'OpenCode', usual: '.config/opencode' };
   const path = pathsOf(options.platform);
   const detector = createOpencodeDetector(system);
   const ignored = DATA.global.neverSynced.concat(DATA.global.files, DATA.global.folders);
@@ -112,8 +114,24 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
         `OpenCode also reads ${claude.join(' and ')}. ${claude.length === 1 ? 'It is' : 'They are'} saved with your Claude Code setup, not with this one.`,
       );
     }
+    const above = ['opencode.json', 'opencode.jsonc', 'AGENTS.md'];
+    const inHomeItself = (
+      await Promise.all(above.map(async (name) => ((await at(name)) ? [`~/${name}`] : [])))
+    ).flat();
+    if (inHomeItself.length > 0) {
+      notes.push(
+        `OpenCode also reads ${inHomeItself.join(' and ')} for projects in your home folder. agentnomad does not save them there: move what you need to ~/.config/opencode, which counts everywhere.`,
+      );
+    }
+    if (await at('.local', 'share', 'opencode', 'plugins')) {
+      notes.push(
+        'The plugins of the OpenCode desktop app (~/.local/share/opencode/plugins) are not saved; add them there again.',
+      );
+    }
     // A project's `.opencode/` is looked for in every folder above it, so also in the home folder.
-    const inHome = [...DATA.project.files, ...DATA.project.folders];
+    const inHome = [...DATA.project.files, ...DATA.project.folders].filter(
+      (name) => name !== 'package.json',
+    );
     const found = await Promise.all(inHome.map((name) => at('.opencode', name)));
     if (found.includes(true)) {
       notes.push(
@@ -176,6 +194,8 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
     contents: OPENCODE_CONTENTS,
     async planRestore(plan) {
       const chosen: string[] = [];
+      const moved = movedFolderNote(folder, plan.files, 'pull');
+      if (moved !== null) plan.reporter.warn(moved);
       const chats = await planChats(
         plan,
         { sessions, baseDir: context.baseDir, platform: options.platform, now },
@@ -193,6 +213,7 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
             written,
             skipped: reports.flatMap((report) => report.skipped),
             backups: reports.flatMap((report) => report.backups),
+            beside: reports.flatMap((report) => report.beside ?? []),
             warnings: reports.flatMap((report) => report.warnings),
           };
         },
@@ -224,6 +245,8 @@ export function createOpencodeAdapter(options: OpencodeAdapterOptions): AgentAda
         return notes;
       },
       versionNotice: (savedWith, here) => agentVersionNotice('OpenCode', savedWith, here),
+      pushNotes: (files) =>
+        [movedFolderNote(folder, files, 'push')].filter((note) => note !== null),
     },
   };
 }

@@ -258,9 +258,14 @@ describe('Claude Code plan step: plugin folders in skills/ (T97)', () => {
     expect(t.asked).toEqual([]);
   });
 
-  it('reviews no plugin folder in a project setup', async () => {
-    const t = await planStep([], { target: { kind: 'project', projectDir: join(home, 'app') } });
-    expect(t.asked).toEqual([]);
+  // Plugins docs (2.1.358): one in the project's `.claude/skills/` loads by itself as well.
+  it("reviews a plugin in a project's .claude/skills/ too, and writes nothing of it after a no", async () => {
+    const files = modFiles().map((file) => ({ ...file, path: `.claude/${file.path}` }));
+    const target = { kind: 'project', projectDir: join(home, 'app') } as const;
+    const t = await planStep([false], { files, target });
+    expect(t.asked).toEqual(['Write probe-mod@skills-dir? It runs code inside Claude Code.']);
+    expect((await t.planned.restore(answer('skip'), {})).written).toEqual([]);
+    expect(t.planned.declined).toBe(true);
   });
 
   it("names the plugins in push's summary", () => {

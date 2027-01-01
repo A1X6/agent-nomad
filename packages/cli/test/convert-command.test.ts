@@ -20,6 +20,7 @@ import {
 import {
   createAgentRegistry,
   createClaudeCodeAdapter,
+  createCodexAdapter,
   createConvertCommand,
   createNoTerminalPrompter,
   createOpencodeAdapter,
@@ -38,7 +39,7 @@ useDataKey();
 let root: string;
 useTempDir('agentnomad-convert-', (dir) => (root = dir));
 
-function pc(name: string, server: ReturnType<typeof fakeBundleServer>) {
+function pc(name: string, server: ReturnType<typeof fakeBundleServer>, codex = false) {
   const home = join(root, name);
   const cwd = join(home, 'code', 'app');
   const options = { env: { PATH: '' }, homedir: home, platform: process.platform };
@@ -51,6 +52,9 @@ function pc(name: string, server: ReturnType<typeof fakeBundleServer>) {
       ...createOpencodeAdapter({ ...options, managedDir: join(root, 'none') }),
       detector: installed(join(home, '.config', 'opencode')),
     },
+    ...(codex
+      ? [{ ...createCodexAdapter(options), detector: installed(join(home, '.codex')) }]
+      : []),
   ];
   const lines: string[] = [];
   const deps = (answers: unknown[] | null) => {
@@ -269,5 +273,65 @@ describe('convert', () => {
     );
     await expect(one.convert(TO_CLAUDE)).rejects.toThrow('No saved OpenCode setup');
     await expect(one.convert({ ...TO_OPENCODE, project: 'x' })).rejects.toThrow('project "x"');
+  });
+});
+
+describe('convert, again after the first setup changed', () => {
+  const settings = (permissions: unknown) => JSON.stringify({ permissions });
+  const AGENT = '---\nname: dev\ndescription: d\ntools: Bash, Read\n---\nWork.';
+
+  it('a new denial reaches the agents of OpenCode too, without a question', async () => {
+    const server = fakeBundleServer();
+    const one = pc('one', server);
+    await one.write('.claude/agents/dev.md', AGENT);
+    await one.write('.claude/settings.json', settings({ deny: ['Bash(rm *)'] }));
+    await one.push({ agents: ['claude-code'] });
+    await one.convert(TO_OPENCODE);
+    await one.write(
+      '.claude/settings.json',
+      settings({ ask: ['Bash(git push *)'], deny: ['Bash(rm *)', 'Bash(curl *)'] }),
+    );
+    await one.push({ agents: ['claude-code'] });
+    expect(await one.convert(TO_OPENCODE)).not.toContain('left as they are saved');
+    const two = pc('two', server);
+    await two.pull({ agents: ['opencode'] });
+    const agent = await readText(join(two.home, '.config', 'opencode', 'agents', 'dev.md'));
+    for (const rule of ['git push *', 'rm *', 'curl *']) expect(agent).toContain(rule);
+    expect(await one.convert(TO_OPENCODE)).toContain('already has all of it');
+  });
+
+  it('an agent changed by hand is asked about, never left without the new denial in silence', async () => {
+    const server = fakeBundleServer();
+    const one = pc('one', server);
+    await one.write('.claude/agents/dev.md', AGENT);
+    await one.write('.claude/settings.json', settings({ deny: ['Bash(rm *)'] }));
+    await one.push({ agents: ['claude-code'] });
+    await one.convert(TO_OPENCODE);
+    const two = pc('two', server);
+    await two.pull({ agents: ['opencode'] });
+    const path = join(two.home, '.config', 'opencode', 'agents', 'dev.md');
+    await two.write(
+      '.config/opencode/agents/dev.md',
+      (await readText(path)).replace('Work.', 'Mine.'),
+    );
+    await two.push({ agents: ['opencode'] });
+    await one.write('.claude/settings.json', settings({ deny: ['Bash(rm *)', 'Bash(curl *)'] }));
+    await one.push({ agents: ['claude-code'] });
+    expect(await one.convert(TO_OPENCODE)).toContain('left as they are saved');
+  });
+
+  it('hooks are there once after there and back', async () => {
+    const server = fakeBundleServer();
+    const one = pc('one', server, true);
+    const hook = { type: 'command', command: '"$HOME/.claude/hooks/a.sh" x', timeout: 5 };
+    await one.write(
+      '.claude/settings.json',
+      JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [hook] }] } }),
+    );
+    await one.write('.claude/hooks/a.sh', 'echo');
+    await one.push({ agents: ['claude-code'] });
+    await one.convert({ from: 'claude-code', to: 'codex' });
+    const back = await one.convert({ from: 'codex', to: 'claude-code' });
+    expect(back).toContain('already has all of it');
   });
 });

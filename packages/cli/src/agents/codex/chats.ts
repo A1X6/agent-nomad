@@ -147,11 +147,16 @@ async function headOf(file: ChatFile): Promise<Record<string, unknown> | null> {
   return isJsonObject(payload) ? payload : null;
 }
 
-/** A chat a person had: not a run of `codex exec`, nor one of a subagent. */
-const isOwnChat = (head: Record<string, unknown>): boolean =>
-  typeof head['source'] === 'string' &&
-  !['exec', 'mcp', 'unknown'].includes(head['source']) &&
-  typeof head['parent_thread_id'] !== 'string';
+/**
+ * A chat a person had: not a run of `codex exec`, nor one of a subagent. The apps write
+ * `{ "custom": "chatgpt" }` (rollout at 0.180.0).
+ */
+function isOwnChat({ source, parent_thread_id: parent }: Record<string, unknown>): boolean {
+  const own = isJsonObject(source)
+    ? ['atlas', 'chatgpt'].some((app) => source['custom'] === app)
+    : typeof source === 'string' && !['exec', 'mcp', 'unknown'].includes(source);
+  return own && typeof parent !== 'string';
+}
 
 /** `folder` with its start `from` as `to`, in the way `to` is written; `null`: it is elsewhere. */
 export function movedFolder(folder: string, from: string, to: string): string | null {

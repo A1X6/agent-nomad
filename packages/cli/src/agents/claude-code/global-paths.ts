@@ -58,7 +58,15 @@ export const IGNORED_COPY_PATTERNS: readonly RegExp[] = DATA.ignoredCopyPatterns
  * `~/.claude.json` keys that are preferences: the "Global config" keys in Claude Code's
  * settings reference. Everything else there is account, machine or project state.
  */
-export const CLAUDE_JSON_PREFERENCE_KEYS: readonly string[] = DATA.claudeJsonPreferenceKeys;
+/** Settings a merge does not mix. */
+export const WHOLE_SETTINGS = DATA.wholeSettings;
+/** Lists a merge puts together. */
+export const JOINED_LISTS = DATA.joinedLists;
+
+export const CLAUDE_JSON_PREFERENCE_KEYS: readonly string[] = [
+  ...DATA.claudeJsonPreferenceKeys,
+  ...DATA.claudeJsonChoiceKeys,
+];
 
 /** User-scope MCP servers, also kept in `~/.claude.json`. */
 export const CLAUDE_JSON_MCP_KEY = 'mcpServers';

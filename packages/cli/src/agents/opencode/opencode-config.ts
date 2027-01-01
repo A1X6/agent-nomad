@@ -10,7 +10,9 @@ import { OPENCODE_PATHS } from './opencode-paths.data.ts';
 /** The settings files by bundle path: global, a project's root and its `.opencode/`. */
 export const CONFIG_PATHS: ReadonlySet<string> = new Set([
   ...OPENCODE_PATHS.project.rootFiles.filter((name) => name !== 'AGENTS.md'),
-  ...OPENCODE_PATHS.project.files.map((name) => `.opencode/${name}`),
+  ...OPENCODE_PATHS.project.files
+    .filter((name) => name !== 'package.json')
+    .map((name) => `.opencode/${name}`),
 ]);
 
 /** The terminal's settings. */
@@ -107,12 +109,29 @@ export const fileReferences = (
 /** Whether a plugin or reference is a folder on this PC: a path, by how it starts. */
 const isLocalPath = (entry: string) => /^(\.{0,2}[\\/]|~[\\/]|file:|[a-z]:[\\/])/i.test(entry);
 
-/** The `plugins` entries that are folders, not packages. */
-export const pluginFolders = (config: Record<string, unknown>): string[] =>
-  PLUGIN_KEYS.flatMap((key) => {
+/** The plugins and the packages of providers that are folders on this PC. */
+export const pluginFolders = (config: Record<string, unknown>): string[] => {
+  const plugins = PLUGIN_KEYS.flatMap((key) => {
     const list = config[key];
     return Array.isArray(list) ? (list as unknown[]).map(pluginPackage) : [];
-  }).filter((entry) => entry !== null && isLocalPath(entry)) as string[];
+  });
+  const packages = ['providers', 'provider'].flatMap((key) =>
+    Object.values(objectIn(config[key])).flatMap((provider) => {
+      const { package: own, npm, models } = objectIn(provider);
+      const ofModels = Object.values(objectIn(models)).map((model) => objectIn(model)['package']);
+      return [own, npm, ...ofModels].filter((entry) => typeof entry === 'string');
+    }),
+  );
+  return [...plugins, ...packages].filter(
+    (entry): entry is string => entry !== null && isLocalPath(entry),
+  );
+};
+
+/** The sound files `cli.json` names. */
+export const soundFiles = (config: Record<string, unknown>): string[] =>
+  Object.values(objectIn(objectIn(config['attention'])['sounds'])).filter(
+    (entry) => typeof entry === 'string',
+  );
 
 /** The `references` that are folders on this PC, not repositories. */
 export const localReferences = (config: Record<string, unknown>): string[] =>

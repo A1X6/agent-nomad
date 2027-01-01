@@ -5,7 +5,7 @@ import { pathsOf } from '../shared/detector-system.ts';
 import { homeFilesIn, homeProgramReason } from '../shared/home-programs.ts';
 import { CLAUDE_JSON_BUNDLE_PATH } from './global-paths.ts';
 import { CLAUDE_JSON_PROJECT_BUNDLE_PATH } from './project-paths.ts';
-import { commandWords, pathWords } from './settings-commands.ts';
+import { commandWords, pathWords } from '../shared/command-words.ts';
 
 /** The files that hold MCP servers, as they are saved. */
 const MCP_FILES: ReadonlySet<string> = new Set([
